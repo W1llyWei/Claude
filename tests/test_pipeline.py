@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from invest import backtest, factcheck, indicators
 from invest.backtest import Rule
@@ -165,3 +166,38 @@ def test_range_setups_on_sideways_data():
     assert {i["setup"] for i in ideas} == {"range_long", "range_short"}
     assert not factcheck.check_ideas(ideas)[1]
     assert all(i["backtest"]["all"]["trades"] > 0 for i in ideas)
+
+
+def test_rank_drops_losing_backtest():
+    from invest.analysis import rank_ideas
+    mk = lambda sym, trades, pf: {"symbol": sym, "rr": 2.0, "status": "已觸發", "direction": "long",  # noqa: E731
+                                  "regime_score": 2, "backtest": {"all": {"trades": trades, "profit_factor": pf},
+                                                                  "out_of_sample": {"trades": 0}}}
+    chosen = rank_ideas([{"ideas": [mk("LOSE", 30, 0.6), mk("SMALL", 8, 0.5), mk("WIN", 30, 1.4)]}], 5)
+    assert {i["symbol"] for i in chosen} == {"SMALL", "WIN"}
+
+
+def test_data_gate_blocks_broken_market(monkeypatch, tmp_path):
+    from invest import data as data_mod
+    from invest import main as main_mod
+
+    def broken_load(t, with_news=True, fundamentals="info"):
+        td = data_mod.TickerData(ticker=t, resolved_symbol=t.yf_symbol)
+        if t.symbol in ("0050", "2330"):
+            td.prices = make_prices(seed=1)
+        return td
+
+    monkeypatch.setattr(main_mod, "load_ticker", broken_load)
+    monkeypatch.setattr(main_mod, "REPORTS", tmp_path / "reports")
+    with pytest.raises(main_mod.DataSourceError):
+        main_mod.run_market("tw", weekly=False, use_llm=False)
+    assert not (tmp_path / "reports").exists()
+
+
+def test_empty_yahoo_falls_back_to_finmind(monkeypatch):
+    from invest import data as data_mod
+    monkeypatch.setattr(data_mod, "_yahoo_failures", 0)
+    monkeypatch.setattr(data_mod, "_yahoo_history", lambda sym, period: pd.DataFrame())
+    monkeypatch.setattr(data_mod, "_finmind_prices", lambda code: make_prices(n=300))
+    df, src = data_mod.fetch_prices(Ticker("2330", "台積電", "半導體", "tw"))
+    assert len(df) == 300 and "FinMind" in src

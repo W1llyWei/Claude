@@ -53,22 +53,67 @@ def _retry(fn, tries: int = 3, wait: float = 2.0):
 
 
 # ---------------------------------------------------------------- prices
-def fetch_prices(t: Ticker, period: str = "5y") -> tuple[pd.DataFrame, str]:
+_yahoo_failures = 0          # consecutive tickers Yahoo failed on (circuit breaker)
+YAHOO_BREAKER = 3
+
+
+def _yahoo_history(sym: str, period: str, tries: int = 3) -> pd.DataFrame:
+    """yfinance returns an EMPTY frame (no exception) on timeouts/throttling, so treat
+    empty as a failure and retry with backoff."""
     import yfinance as yf
 
+    for i in range(tries):
+        try:
+            df = yf.Ticker(sym).history(period=period, auto_adjust=True)
+            if df is not None and not df.empty:
+                return df
+        except Exception as e:  # noqa: BLE001
+            log.warning("yahoo history %s attempt %d: %s", sym, i + 1, e)
+        time.sleep(5 * (i + 1))
+    return pd.DataFrame()
+
+
+def _finmind_prices(code: str, years: int = 5) -> pd.DataFrame:
+    """Taiwan fallback: FinMind daily prices (NOT dividend-adjusted)."""
+    start = (dt.date.today() - dt.timedelta(days=365 * years)).isoformat()
+    headers = {}
+    if os.environ.get("FINMIND_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['FINMIND_TOKEN']}"
+    r = requests.get("https://api.finmindtrade.com/api/v4/data", timeout=30, headers=headers,
+                     params={"dataset": "TaiwanStockPrice", "data_id": code, "start_date": start})
+    rows = r.json().get("data") or []
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+    df = df.rename(columns={"open": "Open", "max": "High", "min": "Low", "close": "Close", "Trading_Volume": "Volume"})
+    df.index = pd.to_datetime(df["date"])
+    df = df[["Open", "High", "Low", "Close", "Volume"]].astype(float)
+    return df[df["Close"] > 0]
+
+
+def fetch_prices(t: Ticker, period: str = "5y") -> tuple[pd.DataFrame, str]:
+    global _yahoo_failures
     candidates = [t.yf_symbol]
     if t.market == "tw" and "." not in t.symbol:
         candidates.append(f"{t.symbol}.TWO")   # OTC fallback
-    for sym in candidates:
+    if _yahoo_failures < YAHOO_BREAKER:
+        for sym in candidates:
+            df = _yahoo_history(sym, period)
+            if not df.empty:
+                _yahoo_failures = 0
+                df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+                df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
+                return df, sym
+        _yahoo_failures += 1
+        if _yahoo_failures == YAHOO_BREAKER:
+            log.warning("Yahoo failed for %d tickers in a row; using fallback sources only", YAHOO_BREAKER)
+    if t.market == "tw":
         try:
-            df = _retry(lambda s=sym: yf.Ticker(s).history(period=period, auto_adjust=True))
+            df = _finmind_prices(t.code)
+            if not df.empty:
+                return df, f"{t.code}（FinMind 備援，未還原權值）"
         except Exception as e:  # noqa: BLE001
-            log.warning("price fetch failed %s: %s", sym, e)
-            continue
-        if df is not None and not df.empty:
-            df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
-            df.index = pd.to_datetime(df.index).tz_localize(None).normalize()
-            return df, sym
+            log.warning("FinMind price fallback failed %s: %s", t.code, e)
     return pd.DataFrame(), candidates[0]
 
 
@@ -280,6 +325,9 @@ def load_ticker(t: Ticker, with_news: bool = True, fundamentals: str = "info") -
     if td.prices.empty:
         td.gaps.append("價格資料無法取得，此標的不做技術分析")
         return td
+    if "FinMind" in td.resolved_symbol:
+        td.gaps.append("Yahoo 價格無法取得，改用 FinMind 備援資料（未還原權值，除權息日附近的指標與回測可能失真）")
+        td.resolved_symbol = td.ticker.yf_symbol   # news/calendar lookups still use the Yahoo symbol
     last = td.prices.index[-1].date()
     if (dt.date.today() - last).days > 5:
         td.gaps.append(f"最新價格日期為 {last}，資料可能過期")

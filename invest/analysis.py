@@ -127,9 +127,17 @@ def _score(idea: dict) -> float:
     return round(s, 2)
 
 
+def _losing_history(bt: dict) -> bool:
+    """Rule lost money on this ticker with a meaningful sample (>= 20 trades, PF < 1)."""
+    a = bt.get("all", {})
+    pf = a.get("profit_factor")
+    return a.get("trades", 0) >= 20 and pf is not None and pf != math.inf and pf < 1
+
+
 def rank_ideas(per_ticker: list[dict], n: int, min_rr: float = 1.5) -> list[dict]:
     """Ideas below `min_rr` are dropped: fewer, better ideas beat filling every slot."""
-    pool = [i for t in per_ticker for i in t["ideas"] if i["rr"] >= min_rr]
+    pool = [i for t in per_ticker for i in t["ideas"]
+            if i["rr"] >= min_rr and not _losing_history(i["backtest"])]
     for i in pool:
         i["rank_score"] = _score(i)
     pool.sort(key=lambda i: -i["rank_score"])
