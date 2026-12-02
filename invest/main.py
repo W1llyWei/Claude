@@ -49,6 +49,11 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
         return None
     gaps = {td.ticker.symbol: td.gaps for td in data if td.gaps}
     usable = [td for td in data if td.ok]
+    # data-quality gate: don't publish (or pay for AI on) a report built on broken data
+    if not bench.ok or len(usable) < 0.6 * len(data):
+        raise DataSourceError(f"{m.name}價格資料不足：{len(usable)}/{len(data)} 檔可用，"
+                              f"大盤基準 {bench_t.symbol} {'正常' if bench.ok else '無資料'}。"
+                              "可能是資料源暫時異常，本次不產生報告，請稍後手動重跑。")
     per_ticker = [analyze_ticker(td, market_key, bench.prices if bench.ok else None, settings.get("cost", {}))
                   for td in usable]
     ideas = rank_ideas(per_ticker, int(settings.get("ideas_per_market", 5)), float(settings.get("min_rr", 1.5)))
@@ -135,6 +140,10 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
     return report
 
 
+class DataSourceError(RuntimeError):
+    pass
+
+
 def _price_brief(td) -> dict:
     if not td.ok:
         return {}
@@ -219,6 +228,12 @@ def main(argv=None) -> int:
         try:
             skip = None if (args.weekly or args.force) else last_data_date(mk)
             rep = run_market(mk, args.weekly, not args.no_llm, skip_if_data_date=skip)
+        except DataSourceError as e:
+            log.error("%s", e)
+            failed = True
+            if not args.no_notify:
+                send_telegram(f"⚠️ {e}")
+            continue
         except Exception:  # noqa: BLE001
             log.exception("market %s failed", mk)
             failed = True
