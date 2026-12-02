@@ -93,6 +93,10 @@ def _idea(status, trigger, entry, target, stop, invalid, direction, tech_reasons
     reward = (mid_t - mid_e) if direction == "long" else (mid_e - mid_t)
     if risk <= 0 or reward <= 0:
         return None
+    # levels must be ordered: stop < entry < target (long) / target < entry < stop (short)
+    ordered = stop < lo <= hi < t1 <= t2 if direction == "long" else t1 <= t2 < lo <= hi < stop
+    if not ordered:
+        return None
     return {
         "status": status, "trigger": trigger, "direction": direction,
         "entry_zone": [round(lo, 2), round(hi, 2)], "target_zone": [round(t1, 2), round(t2, 2)],
@@ -136,7 +140,7 @@ def live_pullback(df, t: Technicals, market):
     status = "已觸發" if dist <= 0.25 * a / t.close * 100 + 0.5 and t.rsi and 40 <= t.rsi <= 60 else "接近觸發"
     sup = _next_sup(t, ms) or mm
     stop = min(sup, mm) - 0.5 * a
-    t1 = _next_res(t, t.close) or t.close + 2.5 * a
+    t1 = _next_res(t, ms + 0.5 * a) or ms + 3 * a
     return _idea(status, f"多頭排列（MA{s} > MA{m}）中回測 MA{s} {ms:.2f} 不破，RSI 介於 40–60",
                  (ms, ms + 0.5 * a), (t1, t1 + a), stop,
                  f"收盤跌破 {stop:.2f}（MA{m}/支撐 − 0.5×ATR），多頭結構受損", "long",

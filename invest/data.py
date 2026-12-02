@@ -169,7 +169,15 @@ def _google_news(query: str, lang: str) -> list[dict]:
         url = f"https://news.google.com/rss/search?q={quote(query)}+when:3d&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
     else:
         url = f"https://news.google.com/rss/search?q={quote(query)}+when:3d&hl=en-US&gl=US&ceid=US:en"
-    feed = feedparser.parse(url)
+    r = requests.get(url, timeout=20, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        "Accept-Language": "zh-TW,zh;q=0.9,en;q=0.8" if lang == "zh" else "en-US,en;q=0.9",
+    })
+    if r.status_code != 200:
+        raise RuntimeError(f"HTTP {r.status_code}")
+    feed = feedparser.parse(r.content)
+    if not feed.entries and "<rss" not in r.text[:500]:
+        raise RuntimeError("回傳內容不是 RSS（可能被 Google 擋下）")
     out = []
     for e in feed.entries:
         published = ""
@@ -192,18 +200,17 @@ def fetch_news(t: Ticker, resolved_symbol: str, max_items: int = 8, days: int = 
 
     items: list[dict] = []
     errs = []
-    if t.market == "us":
-        try:
-            items += _parse_yf_news(_retry(lambda: yf.Ticker(resolved_symbol).news))
-        except Exception as e:  # noqa: BLE001
-            errs.append(f"Yahoo 新聞失敗：{e}")
     try:
-        if t.market == "tw":
-            items += _google_news(f"{t.name} {t.code}", "zh")
-        elif len(items) < 3:
-            items += _google_news(f"{t.symbol} stock", "en")
+        items += _parse_yf_news(_retry(lambda: yf.Ticker(resolved_symbol).news))
     except Exception as e:  # noqa: BLE001
-        errs.append(f"Google News 失敗：{e}")
+        errs.append(f"Yahoo 新聞失敗：{e}")
+    if t.market == "tw" or len(items) < 3:
+        query = f"{t.name} {t.code}" if t.market == "tw" else f"{t.symbol} stock"
+        try:
+            items += _google_news(query, "zh" if t.market == "tw" else "en")
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"Google News 失敗：{e}")
+            log.warning("Google News failed for %s: %s", t.symbol, e)
 
     cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
     seen, fresh = set(), []

@@ -10,6 +10,8 @@ settings:
   site_url: https://w1llywei.github.io/claude/
   # 每個市場每天產生幾個交易情境（圖片 #1 要求 5 個）
   ideas_per_market: 5
+  # 風報比低於此值的情境不列入（寧缺勿濫，可能少於 5 個）
+  min_rr: 1.5
   # 回測交易成本假設（單邊，百分比）
   cost:
     us: { commission_pct: 0.0, slippage_pct: 0.05 }
