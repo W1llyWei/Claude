@@ -247,3 +247,35 @@ def test_verdict_rules():
     short = dict(base, direction="short", entry_zone=[100, 102], target_zone=[90, 92], stop=106,
                  close=101, regime_score=-2)
     assert verdict(short)["label"] == "可考慮減碼／放空"
+
+
+def test_trend_backtest_exits_on_weekly_ma():
+    from invest.backtest import simulate_trend
+    idx = pd.bdate_range("2020-01-01", periods=600)
+    up = np.linspace(100, 200, 400)
+    down = np.linspace(200, 120, 200)
+    close = np.concatenate([up, down])
+    df = pd.DataFrame({"Open": close, "High": close * 1.001, "Low": close * 0.999, "Close": close,
+                       "Volume": 1e6}, index=idx)
+    sig = pd.Series(False, index=idx)
+    sig.iloc[300] = True
+    tr = simulate_trend(df, sig, stop_atr=50, max_hold=500, cost_pct=0)
+    assert len(tr) == 1
+    t = tr.iloc[0]
+    assert t["reason"] == "週線跌破均線" and t["entry_date"] == idx[301]
+    assert t["exit_date"] > idx[400]  # held through the up-leg, exited after the turn
+
+
+def test_horizon_rules():
+    from invest.analysis import horizon
+    good_mid = {"all": {"trades": 12, "profit_factor": 1.6, "avg_bars": 70}, "out_of_sample": {"trades": 3}}
+    base = {"direction": "long", "stop": 96.0, "backtest": {"rule": {"max_hold": 20}},
+            "mid_backtest": good_mid,
+            "long_term": {"weekly_close": 120, "wma40": 100, "wma40_4w_ago": 97, "etf": False, "rev_growth": 12.0}}
+    assert horizon(base)["term"] == "中長期"
+    s = horizon(dict(base, long_term=dict(base["long_term"], weekly_close=95)))
+    assert s["term"] == "短期" and s["hold"] == "約 1 個月"
+    assert horizon(dict(base, long_term=dict(base["long_term"], rev_growth=None)))["term"] == "短期"
+    assert horizon(dict(base, long_term=dict(base["long_term"], etf=True, rev_growth=None)))["term"] == "中長期"
+    assert horizon(dict(base, mid_backtest={"all": {"trades": 4}}))["term"] == "短期"
+    assert horizon(dict(base, direction="short"))["term"] == "短期"

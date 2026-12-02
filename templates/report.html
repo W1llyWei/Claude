@@ -59,6 +59,21 @@
     <ul class="checks">{% for c in v.checks %}<li>{{ '✔' if c.ok else '✘' }} {{ c.text }}</li>{% endfor %}
     {% if v.level == 'wait' %}<li>⏳ {{ v.reasons[0] }}</li>{% elif v.level == 'watch' and i.status != '已觸發' %}<li>✘ 尚未觸發</li>{% endif %}</ul>
   </div>{% endif %}
+  {% if i.horizon %}{% set hz = i.horizon %}
+  <div class="box"><b>⏱ 持有期間：{{ hz.term }}（{{ hz.hold }}）</b><br>{{ hz.exit }}
+    <details><summary>中長期條件檢查</summary><ul class="checks">{% for c in hz.checks %}<li>{{ '✔' if c.ok else '✘' }} {{ c.text }}</li>{% endfor %}</ul>
+    {% set mb = i.mid_backtest %}{% if mb %}
+    <div class="scroll"><table>
+      <tr><th>中長期回測</th><th>交易數</th><th>勝率</th><th>平均報酬</th><th>獲利因子</th><th>平均持有</th></tr>
+      {% for k, lbl in [('all', '全期'), ('out_of_sample', '樣本外')] %}{% set m = mb[k] %}
+      <tr><td>{{ lbl }}</td><td>{{ m.trades or 0 }}</td><td>{{ m.win_rate|pct }}</td><td>{{ m.avg_ret|pct(2) }}</td>
+          <td>{{ m.profit_factor|pf if m.trades else '—' }}</td><td>{{ m.avg_bars|num(1) if m.trades else '—' }} 日</td></tr>
+      {% endfor %}
+    </table></div>
+    <p class="calc">同一進場訊號；出場：{{ mb.rule.exit }}，或停損 {{ mb.rule.stop_atr }}×ATR、最長 {{ mb.rule.max_hold }} 日。</p>
+    {% for w in mb.warnings %}<div class="box warn">⚠️ {{ w }}</div>{% endfor %}{% endif %}
+    </details>
+  </div>{% endif %}
   <div class="meta">{{ i.setup_name }}｜收盤 {{ i.close|num }}（{{ i.date }}）｜{{ i.sector }}</div>
   <div class="levels">
     <div><span>參考進場</span><b>{{ i.entry_zone[0]|num }}–{{ i.entry_zone[1]|num }}</b></div>
