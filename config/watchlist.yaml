@@ -51,17 +51,18 @@ markets:
     tickers:
       - { symbol: "0050", name: 元大台灣50,  sector: 指數ETF }
       - { symbol: "2330", name: 台積電,      sector: 半導體 }
-      - { symbol: "2317", name: 鴻海,        sector: 電子代工 }
       - { symbol: "2454", name: 聯發科,      sector: 半導體 }
-      - { symbol: "2308", name: 台達電,      sector: 電源零組件 }
-      - { symbol: "2382", name: 廣達,        sector: 電子代工 }
       - { symbol: "3711", name: 日月光投控,  sector: 半導體 }
-      - { symbol: "2881", name: 富邦金,      sector: 金融 }
-      - { symbol: "2412", name: 中華電,      sector: 電信 }
-      - { symbol: "2603", name: 長榮,        sector: 航運 }
+      - { symbol: "3037", name: 欣興,        sector: PCB }
+      - { symbol: "2313", name: 華通,        sector: PCB }
+      - { symbol: "2368", name: 金像電,      sector: PCB }
+      - { symbol: "2408", name: 南亞科,      sector: 記憶體 }
+      - { symbol: "2891", name: 中信金,      sector: 金融 }
     peer_groups:
       半導體: ["2330", "2454", "3711", "2303"]
-      電子代工: ["2317", "2382", "3231", "4938"]
+      PCB: ["3037", "2313", "2368", "8046"]
+      記憶體: ["2408", "2344", "2337"]
+      金融: ["2891", "2881", "2882", "2886"]
 
 # 手動加入的重要事件（圖片 #11）。只填你已從官方來源確認的日期。
 # 例：- { date: 2027-01-27, title: FOMC 利率決議, source: federalreserve.gov, market: us }
