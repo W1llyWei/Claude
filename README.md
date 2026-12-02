@@ -51,6 +51,18 @@
 5. **手動跑一次**：repo → Actions → Daily investment research → Run workflow。
    完成後網頁在 `https://w1llywei.github.io/claude/`，Telegram 會收到摘要。
 
+## 每日浮動名單
+
+除了 `config/watchlist.yaml` 的核心清單，每天還會從更大的股票池自動篩選：
+
+| 市場 | 掃描範圍 | 最多加入 |
+|---|---|---|
+| 美股 | Nasdaq 100 成分股（Wikipedia，失敗時用內建清單） | 5 檔 |
+| 台股 | 前一交易日成交值前 150 名的上市櫃普通股（證交所／櫃買中心開放資料） | 5 檔 |
+
+流程：批次下載 2 年價格 → 套用同樣的 8 種型態與風報比門檻 → 取前 15 名候選 → 逐檔抓 5 年資料、新聞、基本面並回測 → 排除歷史上賠錢的 → 最多加入 5 檔。
+入選的股票在報告和 Telegram 會標示「今日篩選／🆕」，每天重新篩選。在 `settings.screener` 可以關閉或調整數量。
+
 ## 日常使用
 
 - **改觀察清單**：編輯 `config/watchlist.yaml`（手機 GitHub App 也能改）。上櫃股票寫成 `"6488.TWO"`。

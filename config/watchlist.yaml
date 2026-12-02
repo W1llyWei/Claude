@@ -12,6 +12,10 @@ settings:
   ideas_per_market: 5
   # 風報比低於此值的情境不列入（寧缺勿濫，可能少於 5 個）
   min_rr: 1.5
+  # 每日浮動名單：從更大的股票池篩出今天型態成形的股票，加入當天完整分析
+  screener:
+    us: { enabled: true, max_added: 5 }                     # 掃描 Nasdaq 100
+    tw: { enabled: true, max_added: 5, universe_size: 150 } # 掃描前一日成交值前 150 名（上市＋上櫃普通股）
   # 回測交易成本假設（單邊，百分比）
   cost:
     us: { commission_pct: 0.0, slippage_pct: 0.05 }

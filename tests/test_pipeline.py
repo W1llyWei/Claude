@@ -123,6 +123,7 @@ def test_full_report_renders(monkeypatch, tmp_path):
         return td
 
     monkeypatch.setattr(main_mod, "load_ticker", fake_load)
+    monkeypatch.setattr(main_mod, "run_screener", lambda *a, **k: {"enabled": False})
     monkeypatch.setattr(main_mod, "REPORTS", tmp_path / "reports")
     monkeypatch.setattr(report_mod, "SITE", tmp_path / "site")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
@@ -188,6 +189,7 @@ def test_data_gate_blocks_broken_market(monkeypatch, tmp_path):
         return td
 
     monkeypatch.setattr(main_mod, "load_ticker", broken_load)
+    monkeypatch.setattr(main_mod, "run_screener", lambda *a, **k: {"enabled": False})
     monkeypatch.setattr(main_mod, "REPORTS", tmp_path / "reports")
     with pytest.raises(main_mod.DataSourceError):
         main_mod.run_market("tw", weekly=False, use_llm=False)
@@ -201,3 +203,29 @@ def test_empty_yahoo_falls_back_to_finmind(monkeypatch):
     monkeypatch.setattr(data_mod, "_finmind_prices", lambda code: make_prices(n=300))
     df, src = data_mod.fetch_prices(Ticker("2330", "台積電", "半導體", "tw"))
     assert len(df) == 300 and "FinMind" in src
+
+
+def test_screener_adds_floating_tickers(monkeypatch):
+    from invest import data as data_mod
+    from invest import main as main_mod
+    from invest import screener
+
+    universe = [{"symbol": f"S{i}", "name": f"Stock{i}", "sector": "浮動"} for i in range(40)]
+    monkeypatch.setattr(screener, "nasdaq100", lambda: (universe, "test"))
+    monkeypatch.setattr(screener, "batch_prices",
+                        lambda syms, **k: {s: make_prices(n=520, seed=int(s[1:]), drift=0.0) for s in syms})
+
+    def fake_load(t, with_news=True, fundamentals="info"):
+        seed = int(t.symbol[1:]) if t.symbol[1:].isdigit() else 999
+        return data_mod.TickerData(ticker=t, resolved_symbol=t.symbol, prices=make_prices(seed=seed, drift=0.0))
+
+    monkeypatch.setattr(main_mod, "load_ticker", fake_load)
+    cfg = load_config()
+    settings = dict(cfg.settings, screener={"us": {"enabled": True, "max_added": 3}})
+    out = main_mod.run_screener("us", cfg.markets["us"], settings, "info", None, {}, 1.5)
+    assert out["universe"] == 40 and out["scanned"] == 40
+    assert 0 < len(out["added"]) <= 3
+    assert all(pt["dynamic"] for _, pt in out["added_data"])
+    from invest.analysis import _losing_history
+    for _, pt in out["added_data"]:
+        assert any(i["rr"] >= 1.5 and not _losing_history(i["backtest"]) for i in pt["ideas"])

@@ -60,8 +60,9 @@ def summary_text(rep: dict, site_url: str) -> str:
         for n, i in enumerate(rep["ideas"], 1):
             bt = i["backtest"]["all"]
             arrow = "📈" if i["direction"] == "long" else "📉"
+            tag = "🆕" if i.get("dynamic") else ""
             lines.append(
-                f"{n}. {arrow} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】\n"
+                f"{n}. {arrow}{tag} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】\n"
                 f"   進場 {_f(i['entry_zone'][0])}–{_f(i['entry_zone'][1])}｜目標 {_f(i['target_zone'][0])}–{_f(i['target_zone'][1])}"
                 f"｜停損 {_f(i['stop'])}｜風報比 {i['rr']}\n"
                 f"   回測 {bt.get('trades', 0)} 筆"
@@ -69,6 +70,14 @@ def summary_text(rep: dict, site_url: str) -> str:
                 + ("（樣本不足）" if bt.get("trades", 0) < 20 else ""))
     else:
         lines.append("🎯 今日沒有符合條件的情境")
+    sc = rep.get("screen") or {}
+    if sc.get("enabled"):
+        lines.append("")
+        if sc.get("error"):
+            lines.append(f"🔍 浮動名單：{e(sc['error'])}")
+        else:
+            added = "、".join(f"{a['symbol']} {a['name']}" for a in sc.get("added", [])) or "今天無"
+            lines.append(f"🔍 浮動名單（掃描 {sc.get('scanned', 0)}/{sc.get('universe', 0)} 檔）：{e(added)}")
     items = rep["calendar"]["items"][:6]
     if items:
         lines.append("")
