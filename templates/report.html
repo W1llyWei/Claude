@@ -34,12 +34,25 @@
 {# ------------------------------------------------------------ #1 ideas #}
 <h2 id="ideas"><span class="no">1</span>交易情境（{{ r.ideas|length }}）</h2>
 <p class="meta">先列研究情境，不急著下單。觸發條件、區間與風報比由程式依支撐壓力與 ATR 計算；回測以 ATR 倍數近似停損／目標，與情境的實際價位不完全相同。</p>
+{% set sc = r.screen or {} %}
+{% if sc.enabled %}
+<details class="card"><summary>今日浮動名單（{{ (sc.added or [])|length }} 檔）</summary>
+  {% if sc.error %}<div class="box err">{{ sc.error }}</div>{% else %}
+  <p class="meta">從 {{ sc.source }} 共 {{ sc.universe }} 檔中，成功掃描 {{ sc.scanned }} 檔，{{ sc.matched }} 檔今天有型態成形；
+  完整分析並回測後，加入以下股票（標示「今日篩選」）。浮動名單每天重新篩選。</p>
+  <ul class="tight">{% for a in sc.added %}<li><b>{{ a.symbol }} {{ a.name }}</b>：{{ a.setup }}【{{ a.status }}】</li>{% else %}<li class="meta">今天沒有通過完整檢查的股票</li>{% endfor %}</ul>
+  {% if sc.rejected %}<details><summary>完整檢查後排除（{{ sc.rejected|length }}）</summary>
+    <p class="meta">以 5 年資料回測後，歷史上賠錢（≥20 筆且獲利因子 &lt; 1），或用完整資料重算後條件不成立：{{ sc.rejected|join('、') }}</p></details>{% endif %}
+  {% endif %}
+</details>
+{% endif %}
 {% for i in r.ideas %}
 <div class="card">
   <div class="row">
     <h3 class="grow">{{ loop.index }}. {{ i.symbol }} {{ i.name }}</h3>
     <span class="chip {{ 'trig' if i.status == '已觸發' else 'near' }}">{{ i.status }}</span>
     <span class="chip {{ 'short' if i.direction == 'short' }}">{{ '偏多' if i.direction == 'long' else '偏空／減碼' }}</span>
+    {% if i.dynamic %}<span class="chip near">今日篩選</span>{% endif %}
   </div>
   <div class="meta">{{ i.setup_name }}｜收盤 {{ i.close|num }}（{{ i.date }}）｜{{ i.sector }}</div>
   <div class="levels">
@@ -78,7 +91,7 @@
 <details class="card tk" data-ma="{{ ma_names|join(',') }}">
   <summary>{{ t.symbol }} {{ t.name }}　{{ x.close|num }}
     <span class="{{ 'up' if (x.change_pct or 0) >= 0 else 'down' }}">{{ x.change_pct|pct(2, sign=True) }}</span>
-    <span class="chip">{{ s.lean }} {{ '%+d'|format(s.score) }}</span></summary>
+    <span class="chip">{{ s.lean }} {{ '%+d'|format(s.score) }}</span>{% if t.dynamic %} <span class="chip near">今日篩選</span>{% endif %}</summary>
   {{ chart(t, t.chart)|safe }}
   <div class="legend"><span><i style="background:var(--series-1)"></i>收盤</span><span><i style="background:var(--series-2)"></i>{{ ma_names[0] }}</span><span><i style="background:var(--series-3)"></i>{{ ma_names[1] }}</span><span><i style="border-top:1px dashed var(--text-3);height:0"></i>最近支撐／壓力</span></div>
   <div class="scroll"><table>

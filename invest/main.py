@@ -54,14 +54,24 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
         raise DataSourceError(f"{m.name}價格資料不足：{len(usable)}/{len(data)} 檔可用，"
                               f"大盤基準 {bench_t.symbol} {'正常' if bench.ok else '無資料'}。"
                               "可能是資料源暫時異常，本次不產生報告，請稍後手動重跑。")
-    per_ticker = [analyze_ticker(td, market_key, bench.prices if bench.ok else None, settings.get("cost", {}))
-                  for td in usable]
-    ideas = rank_ideas(per_ticker, int(settings.get("ideas_per_market", 5)), float(settings.get("min_rr", 1.5)))
+    bench_px = bench.prices if bench.ok else None
+    cost_cfg = settings.get("cost", {})
+    min_rr = float(settings.get("min_rr", 1.5))
+    per_ticker = [analyze_ticker(td, market_key, bench_px, cost_cfg) for td in usable]
+
+    # ---------------------------------------------------------------- floating list
+    screen = run_screener(market_key, m, settings, fund_mode, bench_px, cost_cfg, min_rr)
+    for td, pt in screen.pop("added_data", []):
+        data.append(td)
+        per_ticker.append(pt)
+        if td.gaps:
+            gaps[td.ticker.symbol] = td.gaps
+    ideas = rank_ideas(per_ticker, int(settings.get("ideas_per_market", 5)), min_rr)
     for n, i in enumerate(ideas, 1):
         i["idea_id"] = f"{n}-{i['symbol']}-{i['setup']}"
 
     calendar = build_calendar({td.ticker.symbol: td.calendar for td in data},
-                              {t.symbol: t.name for t in m.tickers}, market_key, cfg.manual_events, today,
+                              {td.ticker.symbol: td.ticker.name for td in data}, market_key, cfg.manual_events, today,
                               skip_unknown={t.symbol for t in m.tickers if t.sector.startswith("指數")})
     bench_view = next((p for p in per_ticker if p["symbol"] == bench_t.symbol), None)
     if bench_view is None and bench.ok:
@@ -76,7 +86,7 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
         "generated_at": now.isoformat(timespec="minutes"), "date": today.isoformat(),
         "data_date": max((p["tech"]["date"] for p in per_ticker), default=None),
         "weekly": weekly, "benchmark": bench_view, "tickers": per_ticker, "ideas": ideas,
-        "calendar": calendar, "gaps": gaps,
+        "calendar": calendar, "gaps": gaps, "screen": screen,
         "news": {td.ticker.symbol: td.news for td in data},
         "llm": {}, "fundamentals": {}, "peers": [], "dcf": {},
         "settings": {"model": settings.get("llm_model"), "cost": settings.get("cost", {}).get(market_key)},
@@ -138,6 +148,55 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
             pending.append(f"AI 解讀（{task}）：{res['error']}")
     report["factcheck"] = {"verified": ok + i_ok, "pending": pending, "errors": errors + i_err, "llm": llm_checks}
     return report
+
+
+def run_screener(market_key, m, settings, fund_mode, bench_px, cost_cfg, min_rr) -> dict:
+    """Scan the wider universe, then fully analyse shortlisted tickers and keep the
+    first N that still have an eligible idea after backtesting."""
+    from . import screener
+    from .analysis import _losing_history, _score
+
+    cfg = (settings.get("screener") or {}).get(market_key) or {}
+    if not cfg.get("enabled", False):
+        return {"enabled": False}
+    out = {"enabled": True, "added": [], "rejected": []}
+    try:
+        if market_key == "us":
+            universe, src = screener.nasdaq100()
+        else:
+            universe, src = screener.tw_top_turnover(int(cfg.get("universe_size", 150)))
+        out["source"] = src
+        core = {t.symbol for t in m.tickers} | {t.yf_symbol for t in m.tickers}
+        res = screener.scan(universe, market_key, core, min_rr)
+        out.update({k: res[k] for k in ("universe", "scanned", "matched")})
+    except Exception as e:  # noqa: BLE001
+        log.exception("screener failed")
+        out["error"] = f"篩選失敗：{e}"
+        return out
+    added_data = []
+    for h in res["shortlist"]:
+        if len(added_data) >= int(cfg.get("max_added", 5)):
+            break
+        t = screener.to_ticker(h, market_key)
+        td = load_ticker(t, with_news=True, fundamentals=fund_mode)
+        if not td.ok:
+            out["rejected"].append(f"{t.symbol}：價格資料無法取得")
+            continue
+        if market_key == "us" and td.info:
+            t.name = td.info.get("shortName") or t.name
+        pt = analyze_ticker(td, market_key, bench_px, cost_cfg)
+        good = [i for i in pt["ideas"] if i["rr"] >= min_rr and not _losing_history(i["backtest"])]
+        if not good:
+            out["rejected"].append(f"{t.symbol} {t.name}（{h['setup']}）")
+            continue
+        best = max(good, key=_score)          # report the idea that will actually be shown
+        pt["dynamic"] = True
+        for i in pt["ideas"]:
+            i["dynamic"] = True
+        added_data.append((td, pt))
+        out["added"].append({"symbol": t.symbol, "name": t.name, "setup": best["setup_name"], "status": best["status"]})
+    out["added_data"] = added_data
+    return out
 
 
 class DataSourceError(RuntimeError):
