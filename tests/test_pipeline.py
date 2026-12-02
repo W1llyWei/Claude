@@ -134,3 +134,12 @@ def test_full_report_renders(monkeypatch, tmp_path):
     assert "交易情境" in page and "研究資料查核" in page
     from invest.notify import summary_text
     assert "台股" in summary_text(rep, "https://x.github.io/claude/")
+
+
+def test_rank_drops_low_rr():
+    from invest.analysis import rank_ideas
+    bt = {"all": {"trades": 0}, "out_of_sample": {"trades": 0}}
+    mk = lambda sym, rr: {"symbol": sym, "rr": rr, "status": "已觸發", "direction": "long",  # noqa: E731
+                          "regime_score": 2, "backtest": bt}
+    chosen = rank_ideas([{"ideas": [mk("A", 0.5), mk("B", 2.0), mk("C", 1.49)]}], 5, min_rr=1.5)
+    assert [i["symbol"] for i in chosen] == ["B"]

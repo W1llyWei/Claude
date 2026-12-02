@@ -51,7 +51,7 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
     usable = [td for td in data if td.ok]
     per_ticker = [analyze_ticker(td, market_key, bench.prices if bench.ok else None, settings.get("cost", {}))
                   for td in usable]
-    ideas = rank_ideas(per_ticker, int(settings.get("ideas_per_market", 5)))
+    ideas = rank_ideas(per_ticker, int(settings.get("ideas_per_market", 5)), float(settings.get("min_rr", 1.5)))
     for n, i in enumerate(ideas, 1):
         i["idea_id"] = f"{n}-{i['symbol']}-{i['setup']}"
 

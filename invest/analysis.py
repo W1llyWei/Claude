@@ -127,8 +127,9 @@ def _score(idea: dict) -> float:
     return round(s, 2)
 
 
-def rank_ideas(per_ticker: list[dict], n: int) -> list[dict]:
-    pool = [i for t in per_ticker for i in t["ideas"]]
+def rank_ideas(per_ticker: list[dict], n: int, min_rr: float = 1.5) -> list[dict]:
+    """Ideas below `min_rr` are dropped: fewer, better ideas beat filling every slot."""
+    pool = [i for t in per_ticker for i in t["ideas"] if i["rr"] >= min_rr]
     for i in pool:
         i["rank_score"] = _score(i)
     pool.sort(key=lambda i: -i["rank_score"])
