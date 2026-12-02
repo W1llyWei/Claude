@@ -1,0 +1,103 @@
+name: Daily investment research
+
+on:
+  schedule:
+    # GitHub cron is UTC and often starts 5-20 minutes late, so these are set a bit early.
+    - cron: "40 23 * * 0-4"   # 台股：週一～週五 約 07:40 台灣時間（目標 08:00 前）
+    - cron: "40 12 * * 1-5"   # 美股：週一～週五 約 20:40 台灣時間（目標 21:00 前）
+    - cron: "17 2 * * 6"      # 週報：週六 約 10:17 台灣時間（兩個市場的財報／同業／敏感度）
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "市場"
+        type: choice
+        options: [tw, us, all]
+        default: all
+      weekly:
+        description: "產生週報（財報、同業估值、敏感度）"
+        type: boolean
+        default: false
+      force:
+        description: "就算沒有新交易日也執行"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: research
+  cancel-in-progress: false
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m pytest -q tests
+
+      - name: Decide what to run
+        id: plan
+        run: |
+          ARGS=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ARGS="--market ${{ inputs.market }}"
+            [ "${{ inputs.weekly }}" = "true" ] && ARGS="$ARGS --weekly"
+            [ "${{ inputs.force }}" = "true" ] && ARGS="$ARGS --force"
+          else
+            case "${{ github.event.schedule }}" in
+              "40 23 * * 0-4") ARGS="--market tw" ;;
+              "40 12 * * 1-5") ARGS="--market us" ;;
+              "17 2 * * 6")    ARGS="--market all --weekly" ;;
+            esac
+          fi
+          echo "args=$ARGS" >> "$GITHUB_OUTPUT"
+
+      - name: Run analysis
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FINMIND_TOKEN: ${{ secrets.FINMIND_TOKEN }}
+        run: python -m invest.main ${{ steps.plan.outputs.args }}
+
+      - name: Commit reports
+        run: |
+          git config user.name "research-bot"
+          git config user.email "research-bot@users.noreply.github.com"
+          git add reports
+          if git diff --cached --quiet; then
+            echo "No new report."
+          else
+            git commit -m "report: ${{ steps.plan.outputs.args }} $(TZ=Asia/Taipei date +%F)"
+            for i in 1 2 3 4; do git pull --rebase && git push && break; sleep $((i * 5)); done
+          fi
+
+      - name: Build site from all reports
+        run: python -c "from invest.report import build_site; build_site()"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: analyze
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
