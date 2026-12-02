@@ -54,6 +54,11 @@
     <span class="chip {{ 'short' if i.direction == 'short' }}">{{ '偏多' if i.direction == 'long' else '偏空／減碼' }}</span>
     {% if i.dynamic %}<span class="chip near">今日篩選</span>{% endif %}
   </div>
+  {% if i.verdict %}{% set v = i.verdict %}
+  <div class="box verdict {{ v.level }}"><b>{{ {'go': '✅', 'wait': '⏳', 'watch': '👀'}[v.level] }} 建議動作：{{ v.label }}</b>（停損距離 {{ v.risk_pct }}%）
+    <ul class="checks">{% for c in v.checks %}<li>{{ '✔' if c.ok else '✘' }} {{ c.text }}</li>{% endfor %}
+    {% if v.level == 'wait' %}<li>⏳ {{ v.reasons[0] }}</li>{% elif v.level == 'watch' and i.status != '已觸發' %}<li>✘ 尚未觸發</li>{% endif %}</ul>
+  </div>{% endif %}
   <div class="meta">{{ i.setup_name }}｜收盤 {{ i.close|num }}（{{ i.date }}）｜{{ i.sector }}</div>
   <div class="levels">
     <div><span>參考進場</span><b>{{ i.entry_zone[0]|num }}–{{ i.entry_zone[1]|num }}</b></div>

@@ -164,3 +164,7 @@ td.l, th.l { text-align: left; white-space: normal; }
 }
 .legend { display: flex; gap: 12px; font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
 .legend i { display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 4px; }
+.box.verdict.go { background: var(--ok-bg); color: var(--ok); }
+.box.verdict.wait { background: var(--warn-bg); color: var(--warn); }
+.box.verdict.watch { background: var(--chip-bg, rgba(127,127,127,.12)); }
+.checks { margin: 4px 0 0; padding-left: 4px; list-style: none; font-size: 12.5px; }

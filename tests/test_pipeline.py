@@ -229,3 +229,21 @@ def test_screener_adds_floating_tickers(monkeypatch):
     from invest.analysis import _losing_history
     for _, pt in out["added_data"]:
         assert any(i["rr"] >= 1.5 and not _losing_history(i["backtest"]) for i in pt["ideas"])
+
+
+def test_verdict_rules():
+    from invest.analysis import verdict
+    good_bt = {"all": {"trades": 30, "profit_factor": 1.5}, "out_of_sample": {"trades": 8, "profit_factor": 1.2}}
+    base = {"direction": "long", "status": "已觸發", "entry_zone": [100, 102], "target_zone": [110, 112],
+            "stop": 96, "rr": 2.4, "close": 101, "regime_score": 2, "backtest": good_bt, "trigger": "突破 102"}
+    assert verdict(base)["level"] == "go"
+    assert verdict(dict(base, status="接近觸發"))["level"] == "wait"
+    assert verdict(dict(base, close=106))["level"] == "watch"            # chasing
+    assert verdict(dict(base, regime_score=-3))["level"] == "watch"      # counter-trend
+    assert verdict(dict(base, rr=1.6))["level"] == "watch"
+    thin = {"all": {"trades": 8, "profit_factor": 3.0}, "out_of_sample": {"trades": 2}}
+    v = verdict(dict(base, backtest=thin))
+    assert v["level"] == "watch" and any("樣本不足" in r for r in v["reasons"])
+    short = dict(base, direction="short", entry_zone=[100, 102], target_zone=[90, 92], stop=106,
+                 close=101, regime_score=-2)
+    assert verdict(short)["label"] == "可考慮減碼／放空"
