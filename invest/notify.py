@@ -56,15 +56,22 @@ def summary_text(rep: dict, site_url: str) -> str:
                      f"｜技術面分數 {b['scenarios']['score']:+d} → {b['scenarios']['lean']}")
     lines.append("")
     if rep["ideas"]:
-        lines.append(f"🎯 <b>{len(rep['ideas'])} 個研究情境</b>（非下單建議）")
+        lines.append(f"🎯 <b>{len(rep['ideas'])} 個研究情境</b>")
+        lines.append("<i>✅可考慮 ⏳等待觸發 👀觀望：依固定規則判斷，不知道你的資金與持股</i>")
         for n, i in enumerate(rep["ideas"], 1):
             bt = i["backtest"]["all"]
             arrow = "📈" if i["direction"] == "long" else "📉"
             tag = "🆕" if i.get("dynamic") else ""
+            v = i.get("verdict") or {}
+            icon = {"go": "✅", "wait": "⏳", "watch": "👀"}.get(v.get("level"), "")
+            head = f"{n}. {arrow}{tag} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】"
+            if v:
+                head += f"\n   {icon} <b>{e(v['label'])}</b>：{e('；'.join(v['reasons'][:3]))}"
+            risk = f"（距離 {v['risk_pct']}%）" if v else ""
             lines.append(
-                f"{n}. {arrow}{tag} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】\n"
+                head + "\n"
                 f"   進場 {_f(i['entry_zone'][0])}–{_f(i['entry_zone'][1])}｜目標 {_f(i['target_zone'][0])}–{_f(i['target_zone'][1])}"
-                f"｜停損 {_f(i['stop'])}｜風報比 {i['rr']}\n"
+                f"｜停損 {_f(i['stop'])}{risk}｜風報比 {i['rr']}\n"
                 f"   回測 {bt.get('trades', 0)} 筆"
                 + (f"、勝率 {bt['win_rate']}%" if bt.get("trades") else "")
                 + ("（樣本不足）" if bt.get("trades", 0) < 20 else ""))

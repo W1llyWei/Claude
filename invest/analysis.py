@@ -157,3 +157,52 @@ def rank_ideas(per_ticker: list[dict], n: int, min_rr: float = 1.5) -> list[dict
         if i not in chosen and direction.get(i["symbol"]) == i["direction"]:
             chosen.append(i)
     return chosen
+
+
+def verdict(idea: dict, min_rr: float = 2.0, min_pf: float = 1.2) -> dict:
+    """Rule-based action label for one idea. Every check is listed so the call is auditable.
+
+    可考慮進場: triggered, price still inside the entry zone (not chasing), trend not against
+    the trade, risk/reward >= min_rr, and >= 20 backtest trades with PF >= min_pf
+    (out-of-sample PF >= 1 when it has >= 5 trades). 等待觸發: everything passes except the
+    trigger. 觀望: any other check fails.
+    """
+    long = idea["direction"] == "long"
+    lo, hi = idea["entry_zone"]
+    close, stop, score = idea["close"], idea["stop"], idea["regime_score"]
+    allm, oos = idea["backtest"]["all"], idea["backtest"]["out_of_sample"]
+    trades, pf = allm.get("trades", 0), allm.get("profit_factor")
+    checks = []  # (passed, text)
+
+    chasing = close > hi * 1.01 if long else close < lo * 0.99
+    checks.append((not chasing, f"收盤 {close:,.2f} 已{'高' if long else '低'}於進場區間，追價風險" if chasing
+                   else f"收盤 {close:,.2f} 未偏離進場區間"))
+    against = score < 0 if long else score > 0
+    checks.append((not against, f"逆勢（技術面分數 {score:+d}）" if against else f"不逆勢（技術面分數 {score:+d}）"))
+    checks.append((idea["rr"] >= min_rr, f"風報比 {idea['rr']}" + ("" if idea["rr"] >= min_rr else f" < {min_rr}")))
+    if trades < 20:
+        checks.append((False, f"回測僅 {trades} 筆，樣本不足"))
+    elif pf is None or pf == math.inf or pf >= min_pf:
+        checks.append((True, f"回測 {trades} 筆、獲利因子 {'∞' if pf == math.inf else pf}"))
+    else:
+        checks.append((False, f"回測獲利因子 {pf} < {min_pf}，優勢偏弱"))
+    opf = oos.get("profit_factor")
+    if oos.get("trades", 0) >= 5 and opf is not None and opf != math.inf and opf < 1:
+        checks.append((False, f"樣本外獲利因子 {opf} < 1，近期失效"))
+    if idea.get("check_error"):
+        checks.append((False, "價位查核有誤"))
+
+    failed = [t for ok, t in checks if not ok]
+    risk_pct = abs((lo + hi) / 2 - stop) / ((lo + hi) / 2) * 100
+    triggered = idea["status"] == "已觸發"
+    if not failed and triggered:
+        label, level = ("可考慮買進" if long else "可考慮減碼／放空"), "go"
+        reasons = [t for ok, t in checks if ok][1:]
+    elif not failed:
+        label, level = "等待觸發", "wait"
+        reasons = ["條件成立才進場：" + idea["trigger"]]
+    else:
+        label, level = "觀望", "watch"
+        reasons = failed + ([] if triggered else ["尚未觸發"])
+    return {"label": label, "level": level, "reasons": reasons, "risk_pct": round(risk_pct, 1),
+            "checks": [{"ok": ok, "text": t} for ok, t in checks]}

@@ -12,6 +12,9 @@ settings:
   ideas_per_market: 5
   # 風報比低於此值的情境不列入（寧缺勿濫，可能少於 5 個）
   min_rr: 1.5
+  # 建議動作（✅可考慮／⏳等待觸發／👀觀望）的門檻：已觸發、未追價、不逆勢、
+  # 風報比 >= min_rr、回測 >= 20 筆且獲利因子 >= min_pf、樣本外未失效，全部成立才給「可考慮」
+  verdict: { min_rr: 2.0, min_pf: 1.2 }
   # 每日浮動名單：從更大的股票池篩出今天型態成形的股票，加入當天完整分析
   screener:
     us: { enabled: true, max_added: 5 }                     # 掃描 Nasdaq 100
