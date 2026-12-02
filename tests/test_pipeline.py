@@ -143,3 +143,13 @@ def test_rank_drops_low_rr():
                           "regime_score": 2, "backtest": bt}
     chosen = rank_ideas([{"ideas": [mk("A", 0.5), mk("B", 2.0), mk("C", 1.49)]}], 5, min_rr=1.5)
     assert [i["symbol"] for i in chosen] == ["B"]
+
+
+def test_rank_one_direction_per_ticker():
+    from invest.analysis import rank_ideas
+    bt = {"all": {"trades": 0}, "out_of_sample": {"trades": 0}}
+    mk = lambda sym, d, rr: {"symbol": sym, "rr": rr, "status": "接近觸發", "direction": d,  # noqa: E731
+                             "regime_score": -2, "backtest": bt}
+    chosen = rank_ideas([{"ideas": [mk("MSFT", "short", 1.7), mk("MSFT", "long", 2.7), mk("AAPL", "long", 1.9)]}], 5)
+    dirs = {(i["symbol"], i["direction"]) for i in chosen}
+    assert len({d for s, d in dirs if s == "MSFT"}) == 1

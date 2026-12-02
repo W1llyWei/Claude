@@ -140,9 +140,12 @@ def rank_ideas(per_ticker: list[dict], n: int, min_rr: float = 1.5) -> list[dict
             used.add(i["symbol"])
         if len(chosen) == n:
             break
-    for i in pool:                      # fill remaining slots if needed
+    # fill remaining slots, but never list opposite directions for the same ticker:
+    # the ticker's best-scored idea decides its direction
+    direction = {i["symbol"]: i["direction"] for i in chosen}
+    for i in pool:
         if len(chosen) == n:
             break
-        if i not in chosen:
+        if i not in chosen and direction.get(i["symbol"]) == i["direction"]:
             chosen.append(i)
     return chosen
