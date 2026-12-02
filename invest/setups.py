@@ -69,6 +69,33 @@ def sig_breakdown(df, market):
     return (df["Close"] < ll) & (df["Close"] < sma(df["Close"], 50)) & _vol_ok(df)
 
 
+def _flat(df, market):
+    """Sideways filter: short and mid moving averages within 4% of each other."""
+    s, m = _mids(market)
+    c = df["Close"]
+    return (sma(c, s) / sma(c, m) - 1).abs() < 0.04
+
+
+def _donchian_range(df):
+    """60-day range known at bar t (shifted: excludes today) and its width in ATR."""
+    hh = df["High"].shift(1).rolling(60).max()
+    ll = df["Low"].shift(1).rolling(60).min()
+    width = (hh - ll) / atr(df)
+    return hh, ll, width
+
+
+def sig_range_long(df, market):
+    hh, ll, width = _donchian_range(df)
+    a = atr(df)
+    return _flat(df, market) & width.between(3, 12) & (df["Low"] <= ll + 0.5 * a) & (df["Close"] > ll)
+
+
+def sig_range_short(df, market):
+    hh, ll, width = _donchian_range(df)
+    a = atr(df)
+    return _flat(df, market) & width.between(3, 12) & (df["High"] >= hh - 0.5 * a) & (df["Close"] < hh)
+
+
 # ---------------------------------------------------------------- live helpers
 def _next_res(t: Technicals, above: float):
     for z in t.levels.get("resistances", []):
@@ -223,6 +250,62 @@ def live_breakdown(df, t: Technicals, market):
                  [f"距 55 日低點 {dist:+.2f}%", f"ATR {a:.2f}"], max(dist, 0))
 
 
+def _range_bounds(df, t: Technicals, market):
+    """A usable range: sideways MAs, plus the support/resistance pair (from the 3 nearest
+    of each) with the most combined touches whose width is 3-12 ATR and where at least
+    one side was touched twice. Returns (support, resistance, atr) or None."""
+    s, m = _mids(market)
+    ms, mm = t.ma.get(s), t.ma.get(m)
+    sup, res = t.levels.get("supports") or [], t.levels.get("resistances") or []
+    a = t.atr
+    if not (ms and mm and sup and res and a) or abs(ms / mm - 1) >= 0.04:
+        return None
+    best = None
+    for s1 in sup:
+        for r1 in res:
+            width = (r1["price"] - s1["price"]) / a
+            if not 3 <= width <= 12 or max(s1["touches"], r1["touches"]) < 2:
+                continue
+            key = (s1["touches"] + r1["touches"], -width)
+            if best is None or key > best[0]:
+                best = (key, s1, r1)
+    return (best[1], best[2], a) if best else None
+
+
+def live_range_long(df, t: Technicals, market):
+    b = _range_bounds(df, t, market)
+    if not b:
+        return None
+    s1, r1, a = b
+    S, R = s1["price"], r1["price"]
+    dist = (t.close - S) / a                      # distance from support in ATR
+    if dist > 1.5:
+        return None
+    status = "已觸發" if dist <= 0.5 else "接近觸發"
+    return _idea(status, f"盤整區間 {S:.2f}–{R:.2f} 內（MA 走平），股價回到支撐 {S:.2f}（觸及 {s1['touches']} 次）附近",
+                 (S, S + 0.5 * a), (R - 0.5 * a, R), S - a,
+                 f"收盤跌破支撐 − 1×ATR（{S - a:.2f}），區間被向下破壞", "long",
+                 [f"區間寬 {(R - S) / a:.1f}×ATR", f"距支撐 {dist:.2f}×ATR", f"壓力觸及 {r1['touches']} 次"],
+                 max((t.close - S) / t.close * 100, 0))
+
+
+def live_range_short(df, t: Technicals, market):
+    b = _range_bounds(df, t, market)
+    if not b:
+        return None
+    s1, r1, a = b
+    S, R = s1["price"], r1["price"]
+    dist = (R - t.close) / a                      # distance from resistance in ATR
+    if dist > 1.5:
+        return None
+    status = "已觸發" if dist <= 0.5 else "接近觸發"
+    return _idea(status, f"盤整區間 {S:.2f}–{R:.2f} 內（MA 走平），股價來到壓力 {R:.2f}（觸及 {r1['touches']} 次）附近（減碼／偏空參考）",
+                 (R - 0.5 * a, R), (S, S + 0.5 * a), R + a,
+                 f"收盤站上壓力 + 1×ATR（{R + a:.2f}），區間被向上突破", "short",
+                 [f"區間寬 {(R - S) / a:.1f}×ATR", f"距壓力 {dist:.2f}×ATR", f"支撐觸及 {s1['touches']} 次"],
+                 max((R - t.close) / t.close * 100, 0))
+
+
 @dataclass
 class Setup:
     key: str
@@ -239,4 +322,7 @@ SETUPS: dict[str, Setup] = {
     "golden": Setup("golden", "均線黃金交叉", sig_golden, live_golden, Rule("long", 2.0, 4.0, 40)),
     "squeeze": Setup("squeeze", "盤整收斂後突破", sig_squeeze, live_squeeze, Rule("long", 1.5, 3.0, 20)),
     "breakdown": Setup("breakdown", "55 日新低跌破（偏空）", sig_breakdown, live_breakdown, Rule("short", 1.5, 3.0, 30)),
+    # range setups: backtest approximates the S/R range with the prior 60-day high/low
+    "range_long": Setup("range_long", "盤整區間低接", sig_range_long, live_range_long, Rule("long", 1.25, 3.0, 20)),
+    "range_short": Setup("range_short", "盤整區間高出（偏空）", sig_range_short, live_range_short, Rule("short", 1.25, 3.0, 20)),
 }

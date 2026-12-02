@@ -153,3 +153,15 @@ def test_rank_one_direction_per_ticker():
     chosen = rank_ideas([{"ideas": [mk("MSFT", "short", 1.7), mk("MSFT", "long", 2.7), mk("AAPL", "long", 1.9)]}], 5)
     dirs = {(i["symbol"], i["direction"]) for i in chosen}
     assert len({d for s, d in dirs if s == "MSFT"}) == 1
+
+
+def test_range_setups_on_sideways_data():
+    from invest.analysis import analyze_ticker
+    from invest.data import TickerData
+    ideas = []
+    for seed in range(40):
+        td = TickerData(ticker=Ticker(f"R{seed}", "t", "x", "tw"), prices=make_prices(seed=seed, drift=0.0))
+        ideas += [i for i in analyze_ticker(td, "tw", None, {})["ideas"] if i["setup"].startswith("range")]
+    assert {i["setup"] for i in ideas} == {"range_long", "range_short"}
+    assert not factcheck.check_ideas(ideas)[1]
+    assert all(i["backtest"]["all"]["trades"] > 0 for i in ideas)
