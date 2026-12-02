@@ -1,0 +1,136 @@
+"""Offline tests: synthetic prices, no network, no API key."""
+import datetime as dt
+import math
+
+import numpy as np
+import pandas as pd
+
+from invest import backtest, factcheck, indicators
+from invest.backtest import Rule
+from invest.config import Ticker, load_config
+
+
+def make_prices(n=1300, seed=0, drift=0.0005, start=100.0):
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)
+    close = start * np.exp(np.cumsum(rng.normal(drift, 0.018, n)))
+    open_ = close * (1 + rng.normal(0, 0.004, n))
+    high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.008, n)))
+    low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.008, n)))
+    vol = rng.integers(1_000_000, 5_000_000, n).astype(float)
+    return pd.DataFrame({"Open": open_, "High": high, "Low": low, "Close": close, "Volume": vol}, index=idx)
+
+
+def test_config_loads():
+    cfg = load_config()
+    assert set(cfg.markets) == {"us", "tw"}
+    tw = cfg.markets["tw"]
+    assert tw.tickers[1].yf_symbol == "2330.TW"
+    assert Ticker("6488.TWO", "x", "y", "tw").yf_symbol == "6488.TWO"
+
+
+def test_indicators_no_lookahead():
+    df = make_prices()
+    full = indicators.rsi(df["Close"])
+    part = indicators.rsi(df["Close"].iloc[:800])
+    assert np.allclose(full.iloc[:800].dropna(), part.dropna())
+    t = indicators.compute(df, "tw")
+    assert t.rsi is not None and 0 <= t.rsi <= 100
+    assert all(z["price"] < t.close for z in t.levels["supports"])
+    assert all(z["price"] > t.close for z in t.levels["resistances"])
+
+
+def test_short_history_marks_unavailable():
+    df = make_prices(n=80)
+    t = indicators.compute(df, "tw")
+    assert t.ma[240] is None
+    assert any("MA240" in u for u in t.unavailable)
+
+
+def test_backtest_entry_next_open_and_stop_first():
+    idx = pd.bdate_range("2024-01-01", periods=60)
+    df = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": 100.0, "Volume": 1e6}, index=idx)
+    # bar 31 has a huge range touching both stop and target -> stop must win
+    df.iloc[31, df.columns.get_loc("High")] = 200
+    df.iloc[31, df.columns.get_loc("Low")] = 50
+    sig = pd.Series(False, index=idx)
+    sig.iloc[30] = True
+    trades = backtest.simulate(df, sig, Rule("long", 1.0, 1.0, 10), cost_pct=0)
+    assert len(trades) == 1
+    tr = trades.iloc[0]
+    assert tr["entry_date"] == idx[31] and tr["entry"] == 100.0
+    assert tr["reason"] == "停損" and tr["ret_pct"] < 0
+
+
+def test_backtest_metrics_and_warnings():
+    df = make_prices(seed=3)
+    from invest.setups import SETUPS
+    s = SETUPS["breakout"]
+    res = backtest.run(df, s.signal(df, "us"), s.rule, 0.1)
+    assert res["all"]["trades"] == res["in_sample"]["trades"] + res["out_of_sample"]["trades"]
+    if res["all"]["trades"] < 20:
+        assert any("樣本不足" in w for w in res["warnings"])
+
+
+def test_tw_cost():
+    cfg = load_config()
+    c = backtest.round_trip_cost_pct("tw", cfg.settings["cost"])
+    assert math.isclose(c, 2 * 0.1425 + 0.3 + 2 * 0.1)
+
+
+def test_ideas_consistent():
+    from invest.analysis import analyze_ticker
+    from invest.data import TickerData
+    found = []
+    for seed in range(12):
+        td = TickerData(ticker=Ticker("T%d" % seed, "test", "半導體", "us"), prices=make_prices(seed=seed))
+        found += analyze_ticker(td, "us", None, {})["ideas"]
+    assert found, "expected at least one setup across 12 random series"
+    ok, errors = factcheck.check_ideas(found)
+    assert not errors, errors
+
+
+def test_factcheck_numbers():
+    payload = {"close": 123.45, "rsi": 0.5234, "revenue": 1_234_000_000}
+    text = "收盤 123.45，RSI 52.3%，營收 1.23B，另有 987.65 這個數字。2026 年有 3 個問題。"
+    res = factcheck.check_llm_numbers(text, payload)
+    vals = [u["value"] for u in res["unverified"]]
+    assert "987.65" in vals
+    assert "123.45" not in vals and "52.3" not in vals
+
+
+def test_dcf_formula():
+    from invest.fundamentals import _dcf
+    v = _dcf(100.0, 0.0, 0.1, 0.1, 0.0, 0.0, 1.0)
+    # flat FCF of 10 forever at 10% -> 100
+    assert abs(v - 100.0) < 0.01
+
+
+def test_full_report_renders(monkeypatch, tmp_path):
+    """End-to-end with synthetic data and stubbed network."""
+    from invest import data as data_mod
+    from invest import main as main_mod
+    from invest import report as report_mod
+
+    def fake_load(t, with_news=True, fundamentals="info"):
+        td = data_mod.TickerData(ticker=t, resolved_symbol=t.yf_symbol)
+        td.prices = make_prices(seed=abs(hash(t.symbol)) % 1000)
+        td.news = [{"title": f"{t.name} 測試新聞", "summary": "", "published": dt.datetime.now(dt.timezone.utc).isoformat(),
+                    "publisher": "測試社", "url": "https://example.com", "source": "test"}]
+        td.calendar = {"Earnings Date": [(dt.date.today() + dt.timedelta(days=10)).isoformat()]}
+        td.info = {"trailingPE": 25.0, "revenueGrowth": 0.12}
+        return td
+
+    monkeypatch.setattr(main_mod, "load_ticker", fake_load)
+    monkeypatch.setattr(main_mod, "REPORTS", tmp_path / "reports")
+    monkeypatch.setattr(report_mod, "SITE", tmp_path / "site")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    rep = main_mod.run_market("tw", weekly=False, use_llm=False)
+    assert len(rep["ideas"]) <= 5
+    main_mod.save(rep)
+    monkeypatch.setattr(report_mod, "ROOT", tmp_path)
+    report_mod.build_site()
+    page = (tmp_path / "site" / "tw" / "latest.html").read_text(encoding="utf-8")
+    assert "交易情境" in page and "研究資料查核" in page
+    from invest.notify import summary_text
+    assert "台股" in summary_text(rep, "https://x.github.io/claude/")

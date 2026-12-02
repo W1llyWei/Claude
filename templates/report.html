@@ -1,0 +1,232 @@
+{% extends "base.html" %}
+{% block title %}{{ r.market_name }} {{ r.date }}{{ ' 週報' if r.weekly }}｜投資研究日報{% endblock %}
+{% block body %}
+{% set L = r.llm or {} %}
+{% set ai_news = (L.news or {}).sections or {} %}
+{% set ai_ideas = (L.ideas or {}).sections or {} %}
+{% set ai_devil = (L.devil or {}).sections or {} %}
+{% set ai_fund = (L.fundamentals or {}).sections or {} %}
+{% set ma_names = ['MA20', 'MA60'] if r.market == 'tw' else ['MA20', 'MA50'] %}
+
+<h1>{{ '🇺🇸' if r.market == 'us' else '🇹🇼' }} {{ r.market_name }}{{ '週報' if r.weekly else '每日研究' }} {{ r.date }}</h1>
+<div class="meta">價格資料日期 {{ r.data_date or '—' }}｜產生時間 {{ r.generated_at[:16]|replace('T', ' ') }}（台灣）{% if r.llm_usage %}｜AI：{{ r.settings.model }}，{{ r.llm_usage.calls }} 次呼叫{% endif %}</div>
+<nav class="toc">
+  <a href="#ideas">交易情境</a><a href="#tech">技術分析</a><a href="#news">新聞</a><a href="#cal">事件日曆</a>
+  {% if r.weekly %}<a href="#fund">財報</a><a href="#peers">同業估值</a><a href="#dcf">敏感度</a>{% endif %}
+  <a href="#check">資料查核</a><a href="#method">方法</a>
+</nav>
+
+{# ------------------------------------------------------------ summary #}
+{% if r.benchmark %}{% set b = r.benchmark %}
+<div class="card">
+  <div class="row"><b class="grow">大盤參考：{{ b.symbol }} {{ b.name }}</b><span class="chip">技術面分數 {{ '%+d'|format(b.scenarios.score) }}／±6 → {{ b.scenarios.lean }}</span></div>
+  <div class="row"><span class="big">{{ b.tech.close|num }}</span>
+    <span class="{{ 'up' if (b.tech.change_pct or 0) >= 0 else 'down' }}">{{ b.tech.change_pct|pct(2, sign=True) }}</span>
+    {% for k, v in b.tech.ret.items() %}<span class="chip">{{ k }} {{ v|pct(1, sign=True) }}</span>{% endfor %}
+  </div>
+  <ul class="tight meta">{% for e in b.scenarios.evidence %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{% for task, label in [('news', '今日新聞重點'), ('ideas', '技術面總覽'), ('devil', '最脆弱的前提')] %}
+  {% if (L[task] or {}).overview %}<div class="ai {{ 'devil' if task == 'devil' }}"><div class="ai-label">AI 解讀・{{ label }}</div>{{ L[task].overview|md|safe }}</div>{% endif %}
+{% endfor %}
+
+{# ------------------------------------------------------------ #1 ideas #}
+<h2 id="ideas"><span class="no">1</span>交易情境（{{ r.ideas|length }}）</h2>
+<p class="meta">先列研究情境，不急著下單。觸發條件、區間與風報比由程式依支撐壓力與 ATR 計算；回測以 ATR 倍數近似停損／目標，與情境的實際價位不完全相同。</p>
+{% for i in r.ideas %}
+<div class="card">
+  <div class="row">
+    <h3 class="grow">{{ loop.index }}. {{ i.symbol }} {{ i.name }}</h3>
+    <span class="chip {{ 'trig' if i.status == '已觸發' else 'near' }}">{{ i.status }}</span>
+    <span class="chip {{ 'short' if i.direction == 'short' }}">{{ '偏多' if i.direction == 'long' else '偏空／減碼' }}</span>
+  </div>
+  <div class="meta">{{ i.setup_name }}｜收盤 {{ i.close|num }}（{{ i.date }}）｜{{ i.sector }}</div>
+  <div class="levels">
+    <div><span>參考進場</span><b>{{ i.entry_zone[0]|num }}–{{ i.entry_zone[1]|num }}</b></div>
+    <div><span>目標區間</span><b>{{ i.target_zone[0]|num }}–{{ i.target_zone[1]|num }}</b></div>
+    <div><span>停損／失效</span><b>{{ i.stop|num }}</b></div>
+    <div><span>風報比</span><b>{{ i.rr }}</b></div>
+  </div>
+  <div class="calc">{{ i.rr_calc }}</div>
+  <p><b>觸發條件：</b>{{ i.trigger }}<br><b>失效條件：</b>{{ i.invalidation }}</p>
+  <div class="row meta">技術依據：{% for t in i.tech_reasons %}<span class="chip">{{ t }}</span>{% endfor %}</div>
+  <div class="row meta" style="margin-top:4px">基本面快照：{% for t in i.fundamental_notes %}<span class="chip">{{ t }}</span>{% endfor %}</div>
+  {% set bt = i.backtest %}
+  <details><summary>歷史回測（{{ bt.all.trades or 0 }} 筆）</summary>
+    <div class="scroll"><table>
+      <tr><th>區間</th><th>交易數</th><th>勝率</th><th>平均報酬</th><th>獲利因子</th><th>最大回撤</th><th>累積報酬</th></tr>
+      {% for k, lbl in [('all', '全期'), ('in_sample', '樣本內'), ('out_of_sample', '樣本外')] %}{% set m = bt[k] %}
+      <tr><td>{{ lbl }}</td><td>{{ m.trades or 0 }}</td><td>{{ m.win_rate|pct }}</td><td>{{ m.avg_ret|pct(2) }}</td>
+          <td>{{ m.profit_factor|pf if m.trades else '—' }}</td><td>{{ m.max_drawdown|pct }}</td><td>{{ m.total_ret|pct }}</td></tr>
+      {% endfor %}
+    </table></div>
+    <p class="calc">期間 {{ bt.period }}，樣本外自 {{ bt.oos_start }}；來回成本 {{ bt.cost_rt_pct }}%；停損 {{ bt.rule.stop_atr }}×ATR、目標 {{ bt.rule.target_atr }}×ATR、最長持有 {{ bt.rule.max_hold }} 日；同期買進持有 {{ bt.buy_hold_pct|pct }}。</p>
+    {% for w in bt.warnings %}<div class="box warn">⚠️ {{ w }}</div>{% endfor %}
+  </details>
+  {% if ai_ideas[i.idea_id] %}<div class="ai"><div class="ai-label">AI 解讀・支持理由</div>{{ ai_ideas[i.idea_id]|md|safe }}</div>{% endif %}
+  {% if ai_devil[i.idea_id] %}<details><summary>反方審查</summary><div class="ai devil"><div class="ai-label">AI・反方研究員</div>{{ ai_devil[i.idea_id]|md|safe }}</div></details>{% endif %}
+</div>
+{% else %}
+<div class="card meta">今日沒有任何標的符合預設的 6 種情境條件。這本身也是資訊：沒有明確結構時，觀望是合理選項。</div>
+{% endfor %}
+
+{# ------------------------------------------------------------ #2 technicals #}
+<h2 id="tech"><span class="no">2</span>技術分析（日線＋週線）</h2>
+<p class="meta">點開各標的查看支撐壓力、趨勢線、均線與動能指標，以及偏多／盤整／偏空三種情境。</p>
+{% for t in r.tickers %}{% set x = t.tech %}{% set s = t.scenarios %}
+<details class="card tk" data-ma="{{ ma_names|join(',') }}">
+  <summary>{{ t.symbol }} {{ t.name }}　{{ x.close|num }}
+    <span class="{{ 'up' if (x.change_pct or 0) >= 0 else 'down' }}">{{ x.change_pct|pct(2, sign=True) }}</span>
+    <span class="chip">{{ s.lean }} {{ '%+d'|format(s.score) }}</span></summary>
+  {{ chart(t, t.chart)|safe }}
+  <div class="legend"><span><i style="background:var(--series-1)"></i>收盤</span><span><i style="background:var(--series-2)"></i>{{ ma_names[0] }}</span><span><i style="background:var(--series-3)"></i>{{ ma_names[1] }}</span><span><i style="border-top:1px dashed var(--text-3);height:0"></i>最近支撐／壓力</span></div>
+  <div class="scroll"><table>
+    <tr><th>指標</th><th>數值</th><th class="l">說明</th></tr>
+    {% for n, v in x.ma.items() %}<tr><td>MA{{ n }}</td><td>{{ v|num }}</td><td class="l">{% if v %}收盤{{ '在上' if x.close > v else '在下' }}（{{ ((x.close / v - 1) * 100)|pct(1, sign=True) }}）{% else %}無法計算{% endif %}</td></tr>{% endfor %}
+    {% for n, v in x.weekly_ma.items() %}<tr><td>週MA{{ n }}</td><td>{{ v|num }}</td><td class="l">{% if v %}週收盤 {{ x.weekly_close|num }}{% else %}無法計算{% endif %}</td></tr>{% endfor %}
+    <tr><td>RSI(14) 日／週</td><td>{{ x.rsi|num(1) }}／{{ x.weekly_rsi|num(1) }}</td><td class="l">&gt;70 偏熱、&lt;30 超賣</td></tr>
+    <tr><td>MACD 柱狀體</td><td>{{ x.macd.hist|num(3) if x.macd else '無法計算' }}</td><td class="l">{% if x.macd %}前一日 {{ x.macd.hist_prev|num(3) }}；週線 {{ x.weekly_macd.hist|num(3) if x.weekly_macd else '無法計算' }}{% endif %}</td></tr>
+    <tr><td>KD(9)</td><td>{{ (x.kd.K|num(1) ~ '／' ~ x.kd.D|num(1)) if x.kd else '無法計算' }}</td><td class="l"></td></tr>
+    <tr><td>ATR(14)</td><td>{{ x.atr|num }}</td><td class="l">日均波動約 {{ x.atr_pct|pct(2) }}</td></tr>
+    <tr><td>量比</td><td>{{ x.vol_ratio|num }}</td><td class="l">當日量 ÷ 20 日均量</td></tr>
+    <tr><td>布林帶寬分位</td><td>{{ x.bb_width_pct_rank|pct if x.bb_width_pct_rank is not none else '無法計算' }}</td><td class="l">越低越收斂</td></tr>
+    {% for k, v in x.rel_strength.items() %}<tr><td>相對大盤 {{ k }}</td><td>{{ v|pct(1, sign=True) }}</td><td class="l">報酬差（百分點）</td></tr>{% endfor %}
+  </table></div>
+  <p><b>支撐：</b>{% for z in x.levels.supports %}{{ z.price|num }}（{{ z.touches }} 次觸及）{{ '、' if not loop.last }}{% else %}區間內無明確支撐{% endfor %}<br>
+     <b>壓力：</b>{% for z in x.levels.resistances %}{{ z.price|num }}（{{ z.touches }} 次觸及）{{ '、' if not loop.last }}{% else %}區間內無明確壓力（接近或位於新高）{% endfor %}<br>
+     <b>52 週區間：</b>{{ x.levels.low_52w|num }}–{{ x.levels.high_52w|num }}<br>
+     <b>上升趨勢線：</b>{% if x.trend.up %}今日約 {{ x.trend.up.value_today|num }}（連接 {{ x.trend.up.anchors[0][0] }}、{{ x.trend.up.anchors[1][0] }} 低點）{% else %}無有效上升趨勢線{% endif %}<br>
+     <b>下降趨勢線：</b>{% if x.trend.down %}今日約 {{ x.trend.down.value_today|num }}（連接 {{ x.trend.down.anchors[0][0] }}、{{ x.trend.down.anchors[1][0] }} 高點）{% else %}無有效下降趨勢線{% endif %}</p>
+  <p class="calc">{{ x.levels.method }}</p>
+  <div class="scen">
+    {% for k, lbl in [('bull', '📈 偏多情境'), ('range', '↔️ 盤整情境'), ('bear', '📉 偏空情境')] %}
+    <div><h4>{{ lbl }}</h4><b>成立：</b>{{ s[k].condition }}<br><b>失效：</b>{{ s[k].invalidation }}<br><b>追蹤：</b>{{ s[k].signals|join('、') }}</div>
+    {% endfor %}
+  </div>
+  <p class="meta"><b>判斷依據（分數 {{ '%+d'|format(s.score) }}）：</b>{{ s.evidence|join('；') }}<br>{{ s.note }}</p>
+  {% if x.unavailable %}<div class="box warn">無法計算：{{ x.unavailable|join('、') }}</div>{% endif %}
+</details>
+{% endfor %}
+
+{# ------------------------------------------------------------ #3 news #}
+<h2 id="news"><span class="no">3</span>新聞轉交易研究</h2>
+<p class="meta">先讀懂事件，再看可能影響。AI 只讀到標題與摘要，重要消息請點連結讀原文。</p>
+{% for t in r.tickers %}{% set items = r.news[t.symbol] or [] %}
+<details class="card">
+  <summary>{{ t.symbol }} {{ t.name }}（{{ items|length }} 則）</summary>
+  <ul class="tight news">{% for n in items %}
+    <li><a href="{{ n.url }}" rel="noopener" target="_blank">{{ n.title }}</a><br><span class="src">{{ n.published[:16]|replace('T', ' ') }}｜{{ n.publisher or '—' }}｜{{ n.source }}</span></li>
+  {% else %}<li class="meta">近 3 日沒有抓到新聞</li>{% endfor %}</ul>
+  {% if ai_news[t.symbol] %}<div class="ai"><div class="ai-label">AI 解讀</div>{{ ai_news[t.symbol]|md|safe }}</div>{% endif %}
+</details>
+{% endfor %}
+
+{# ------------------------------------------------------------ #11 calendar #}
+<h2 id="cal"><span class="no">4</span>事件追蹤與研究日曆（45 天）</h2>
+<div class="card">
+  <div class="scroll"><table>
+    <tr><th>日期</th><th class="l">標的</th><th class="l">事件</th><th class="l">狀態</th><th class="l">要驗證的假設</th><th class="l">事件前後要更新</th></tr>
+    {% for it in r.calendar['items'] %}
+    <tr><td>{{ it.date }}</td><td class="l">{{ it.symbol }} {{ it.name }}</td><td class="l">{{ it.event }}</td><td class="l">{{ it.status }}<br><span class="calc">{{ it.source }}</span></td><td class="l">{{ it.hypothesis }}</td><td class="l">{{ it.update }}</td></tr>
+    {% else %}<tr><td colspan="6" class="l meta">未來 45 天沒有已知事件</td></tr>{% endfor %}
+  </table></div>
+  {% if r.calendar.unknown %}<div class="box warn">財報／法說會日期待確認：{{ r.calendar.unknown|join('、') }}。請查 {{ r.calendar.official_source }}。</div>{% endif %}
+  <details><summary>每週檢查清單</summary>
+    {% for k, vs in r.calendar.weekly_checklist.items() %}<b>{{ k }}</b><ul class="tight">{% for v in vs %}<li>☐ {{ v }}</li>{% endfor %}</ul>{% endfor %}
+    <p class="meta">{{ r.calendar.note }}</p>
+  </details>
+</div>
+
+{# ------------------------------------------------------------ weekly #}
+{% if r.weekly %}
+<h2 id="fund"><span class="no">5</span>財報與基本面</h2>
+{% for sym, f in r.fundamentals.items() %}
+<details class="card"><summary>{{ sym }}</summary>
+  {% if f.rows %}
+  <div class="scroll"><table>
+    <tr><th>季度（期末）</th><th>營收</th><th>年增</th><th>毛利率</th><th>營益率</th><th>淨利</th><th>營業現金流</th><th>自由現金流</th><th>總負債</th><th>股數</th></tr>
+    {% for x in f.rows %}<tr><td>{{ x.period }}</td><td>{{ x.revenue|big(r.currency) }}</td><td>{{ x.revenue_yoy_pct|pct(1, sign=True) }}</td><td>{{ x.gross_margin_pct|pct }}</td><td>{{ x.op_margin_pct|pct }}</td><td>{{ x.net_income|big(r.currency) }}</td><td>{{ x.ocf|big(r.currency) }}</td><td>{{ x.fcf|big(r.currency) }}</td><td>{{ x.total_debt|big(r.currency) }}</td><td>{{ x.shares|big }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="calc">來源：{{ f.source }}；金額為財報幣別</p>
+  {% endif %}
+  {% if f.monthly_revenue %}
+  <div class="scroll"><table><tr><th>月份</th><th>月營收</th><th>月增</th><th>年增</th></tr>
+    {% for m in f.monthly_revenue|reverse %}<tr><td>{{ m.period }}</td><td>{{ m.revenue|big('TWD') }}</td><td>{{ m.mom_pct|pct(1, sign=True) }}</td><td>{{ m.yoy_pct|pct(1, sign=True) }}</td></tr>{% endfor %}
+  </table></div><p class="calc">來源：{{ f.monthly_source }}</p>
+  {% endif %}
+  {% for fl in f.flags %}<div class="box warn">⚠️ {{ fl }}</div>{% endfor %}
+  {% if f.gaps %}<div class="box err">資料缺口：{{ f.gaps|join('、') }}</div>{% endif %}
+  {% if ai_fund[sym] %}<div class="ai"><div class="ai-label">AI 解讀</div>{{ ai_fund[sym]|md|safe }}</div>{% endif %}
+</details>
+{% endfor %}
+
+<h2 id="peers"><span class="no">6</span>同業估值比較</h2>
+{% for p in r.peers %}
+<div class="card"><h3>{{ p.group }}</h3>
+  <div class="scroll"><table>
+    <tr><th>代號</th><th>價格</th>{% for k, lbl in p.fields %}<th>{{ lbl }}</th>{% endfor %}</tr>
+    {% for row in p.rows %}<tr><td>{{ row.symbol }}</td><td>{{ row.price|num }}</td>
+      {% for k, lbl in p.fields %}<td>{% if k == 'marketCap' %}{{ row[k]|big(row.currency) }}{% elif k in p.pct_fields %}{{ row[k]|pct(1, ratio=True) }}{% elif k == 'dividendYield' %}{{ row[k]|num }}{% else %}{{ row[k]|num(1) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+  </table></div>
+  <p class="calc">來源：{{ p.source }}。建議重點指標：{{ p.suggested_metrics|join('、') }}。</p>
+  <ul class="tight meta">{% for c in p.caveats %}<li>{{ c }}</li>{% endfor %}</ul>
+  {% if p.missing %}<details><summary>缺失資料（{{ p.missing|length }}）</summary><p class="meta">{{ p.missing|join('、') }}</p></details>{% endif %}
+  {% if ai_fund['peer:' ~ p.group] %}<div class="ai"><div class="ai-label">AI 解讀・可比性</div>{{ ai_fund['peer:' ~ p.group]|md|safe }}</div>{% endif %}
+</div>
+{% endfor %}
+
+<h2 id="dcf"><span class="no">7</span>財報情境與敏感度分析</h2>
+<p class="meta">保守／基準／樂觀是假設組合，不是價格預測，也不代表機率。</p>
+{% for sym, d in r.dcf.items() %}
+<details class="card"><summary>{{ sym }}</summary>
+  {% if d.skipped %}<p class="meta">{{ d.skipped }}</p>
+  {% elif d.scenarios %}
+  <div class="scroll"><table>
+    <tr><th>情境</th><th>營收成長</th><th>FCF 利潤率</th><th>折現率</th><th>永續成長</th><th>每股價值</th></tr>
+    {% for name, s in d.scenarios.items() %}<tr><td>{{ name }}</td><td>{{ s.growth|pct(1, ratio=True) }}</td><td>{{ s.fcf_margin|pct(1, ratio=True) }}</td><td>{{ s.wacc|pct(1, ratio=True) }}</td><td>{{ s.terminal|pct(1, ratio=True) }}</td><td>{{ s.per_share|num }}</td></tr>{% endfor %}
+  </table></div>
+  <p class="calc">目前股價 {{ d.inputs.price|num }} {{ d.inputs.price_currency or '' }}｜TTM 營收 {{ d.inputs.ttm_revenue|big(d.inputs.currency) }}｜TTM FCF 利潤率 {{ d.inputs.ttm_fcf_margin_pct|pct }}｜淨現金 {{ d.inputs.net_cash|big(d.inputs.currency) }}｜財報幣別 {{ d.inputs.currency or '—' }}</p>
+  <b>敏感度：折現率 × 永續成長（基準情境每股價值）</b>
+  <div class="scroll"><table><tr><th>WACC＼g</th>{% for g in d.sensitivity.terminals %}<th>{{ g|pct(1, ratio=True) }}</th>{% endfor %}</tr>
+    {% for w in d.sensitivity.waccs %}<tr><td>{{ w|pct(1, ratio=True) }}</td>{% for v in d.sensitivity.grid[loop.index0] %}<td>{{ v|num }}</td>{% endfor %}</tr>{% endfor %}
+  </table></div>
+  {% if d.most_sensitive %}{% set names = {'growth': '營收成長', 'fcf_margin': 'FCF 利潤率', 'wacc': '折現率', 'terminal': '永續成長'} %}
+  <p><b>最敏感變數：</b>{{ names[d.most_sensitive] }}（±{{ d.swings[d.most_sensitive].delta|pct(1, ratio=True) }} 時每股價值變動區間約為基準的 {{ d.swings[d.most_sensitive].range_pct|pct(0) }}）</p>{% endif %}
+  <ul class="tight meta">{% for a in d.assumption_basis %}<li>{{ a }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% if d.gaps %}<div class="box err">{{ d.gaps|join('；') }}</div>{% endif %}
+  <p class="calc">公式：{{ d.formula }}</p>
+</details>
+{% endfor %}
+{% if (L.fundamentals or {}).overview %}<div class="ai"><div class="ai-label">AI 解讀・本週基本面</div>{{ L.fundamentals.overview|md|safe }}</div>{% endif %}
+{% endif %}
+
+{# ------------------------------------------------------------ #12 fact check #}
+{% set fc = r.factcheck %}
+<h2 id="check"><span class="no">{{ 8 if r.weekly else 5 }}</span>研究資料查核</h2>
+<div class="card">
+  <div class="row"><span class="chip trig">已核實 {{ fc.verified|length }}</span><span class="chip near">待核實 {{ fc.pending|length }}</span><span class="chip short">有誤 {{ fc.errors|length }}</span></div>
+  {% for e in fc.errors %}<div class="box err">❌ {{ e }}</div>{% endfor %}
+  <details><summary>已核實（{{ fc.verified|length }}）</summary><ul class="tight meta">{% for v in fc.verified %}<li>✅ {{ v }}</li>{% endfor %}</ul></details>
+  <details><summary>待核實／資料缺口（{{ fc.pending|length }}）</summary><ul class="tight meta">{% for v in fc.pending %}<li>{{ v }}</li>{% endfor %}</ul></details>
+  {% for task, c in fc.llm.items() %}
+  <details><summary>AI 文字中的數字（{{ {'news': '新聞', 'ideas': '情境解讀', 'devil': '反方審查', 'fundamentals': '基本面'}[task] }}）：{{ c.verified_count }} 個可追溯、{{ c.unverified_total }} 個找不到來源</summary>
+    <p class="meta">找不到來源的數字不代表錯誤（可能是 AI 自行換算），但在查證前不應採信。</p>
+    <ul class="tight meta">{% for u in c.unverified %}<li><b>{{ u.value }}</b>：{{ u.context }}</li>{% endfor %}</ul>
+  </details>
+  {% endfor %}
+</div>
+
+{# ------------------------------------------------------------ method #}
+<h2 id="method">方法與假設</h2>
+<div class="card meta">
+  <ul class="tight">
+    <li>資料來源：價格與基本面 Yahoo Finance（yfinance，已還原權值）；台股月營收 FinMind；新聞 Yahoo Finance／Google News RSS。</li>
+    <li>技術指標：均線、RSI(14)、MACD(12,26,9)、KD(9,3,3)、ATR(14)、布林帶寬；週線以週五收盤重新取樣。</li>
+    <li>回測：訊號於收盤確認、隔日開盤進場；同一根 K 棒同時觸及停損與目標時以停損計（保守）；跳空穿越停損以開盤價成交；一次一筆、全額、不加槓桿；參數事先固定、未針對個股最佳化；後 30% 期間為樣本外。</li>
+    <li>交易成本假設：{% if r.settings.cost %}{% for k, v in r.settings.cost.items() %}{{ k }} {{ v }}%　{% endfor %}{% endif %}</li>
+    <li>排序：觸發狀態、風報比、與趨勢方向一致性、回測獲利因子與樣本外表現加權；每檔最多 1 個情境。</li>
+  </ul>
+</div>
+{% endblock %}

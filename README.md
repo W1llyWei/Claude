@@ -1,2 +1,83 @@
-# Claude
-Claude code
+# 📊 每日投資研究系統（美股／台股）
+
+依照 12 個「AI 投資研究提示詞」原則打造的自動化研究工具。每個交易日自動抓資料、計算技術指標、產生交易情境與回測，
+再由 Claude 撰寫解讀與反方審查，最後發布成手機可讀的網頁並推播到 Telegram。
+
+> **核心原則**：數字由程式計算、AI 只做解讀；資料不足就標示缺口，不捏造價格、勝率或財務數據；
+> 情境分析不是預測；所有 AI 文字中的數字都會自動回查來源。
+
+## 執行時間（台灣時間）
+
+| 排程 | 內容 |
+|---|---|
+| 週一～五 08:00 前 | 台股每日研究（前一交易日收盤資料） |
+| 週一～五 21:00 前 | 美股每日研究（前一交易日收盤資料） |
+| 週六 10:00 左右 | 兩市場週報：財報趨勢、同業估值、DCF 敏感度 |
+
+遇到休市（沒有新的交易日資料）會自動跳過，不會重複推播，也不會花 AI 費用。
+
+## 12 個提示詞在系統中的位置
+
+| # | 提示詞 | 實作方式 | 頻率 |
+|---|---|---|---|
+| 1 | 交易點子產生器 | `setups.py`：6 種情境（突破、回測均線、超賣反彈、黃金交叉、收斂突破、跌破），每市場挑 5 個；列觸發條件、進場／目標區間、失效條件、風報比計算過程；Claude 補上技術面與基本面理由，並標示【已知事實】【假設】【待驗證】 | 每日 |
+| 2 | 自動化技術分析師 | `indicators.py` + `analysis.py`：日線＋週線均線、RSI、MACD、KD、ATR、布林、支撐壓力、趨勢線；偏多／盤整／偏空三情境與判斷依據；資料不足標「無法計算」 | 每日 |
+| 3 | 新聞轉交易研究 | `data.py` 抓 Yahoo／Google News，Claude 逐則整理日期、來源、已確認事實、短長期影響、利多利空與可能推翻的事件 | 每日 |
+| 4 | 交易策略回測分析師 | `backtest.py`：隔日開盤進場（無前視）、同 K 棒先算停損、跳空以開盤價成交、含手續費／證交稅／滑價、後 30% 為樣本外、樣本不足自動警示 | 每日（每個情境） |
+| 5 | 投資組合風險管理 | `portfolio.py`（**只在本機執行**，持股不上傳）：集中度、相關性、−20% 壓力測試、再平衡方案比較 | 你貼截圖時 |
+| 6 | 交易日誌分析師 | `journal.py`（**只在本機執行**）：勝率、賺賠比、持有天數差異、超過停損、是否遵守計畫 | 你貼截圖時 |
+| 7 | 財報與基本面研究員 | `fundamentals.py`：季營收、毛利率、營益率、現金流、負債、股本變化；台股月營收；一次性項目旗標；Claude 列出需追問管理層的問題 | 每週 |
+| 8 | 投資論點反方審查 | Claude 針對每個情境找最有力的反對理由、替代解釋、失效條件與追蹤清單 | 每日 |
+| 9 | 同業估值比較 | `fundamentals.py`：依產業選估值指標的同業表格，含資料來源與缺失欄位 | 每週 |
+| 10 | 財報情境與敏感度分析 | 保守／基準／樂觀 DCF、WACC×永續成長敏感度表、最敏感變數；不指定機率 | 每週 |
+| 11 | 事件追蹤與研究日曆 | `events.py`：45 天內財報、除息等事件，要驗證的假設與事件前後要更新的資料；每週檢查清單區分事實與猜測 | 每日 |
+| 12 | 研究資料查核員 | `factcheck.py`：檢查資料日期、價位邏輯、風報比重算，並把 AI 文字中的每個數字回查輸入資料，分成已核實／待核實／有誤 | 每日 |
+
+## 第一次設定（約 15 分鐘）
+
+1. **合併到 main 分支**：GitHub 排程只會在預設分支（main）上執行。
+2. **開啟 GitHub Pages**：repo → Settings → Pages → Build and deployment → Source 選 **GitHub Actions**。
+3. **建立 Telegram Bot**：
+   - 在 Telegram 搜尋 `@BotFather`，傳送 `/newbot`，依指示取名，拿到 **Bot Token**。
+   - 對你的新 Bot 傳一句任意訊息。
+   - 用瀏覽器開 `https://api.telegram.org/bot<你的Token>/getUpdates`，找到 `"chat":{"id":123456789` 這串數字，就是 **Chat ID**。
+4. **設定密鑰**：repo → Settings → Secrets and variables → Actions → New repository secret：
+   | 名稱 | 內容 | 必要 |
+   |---|---|---|
+   | `ANTHROPIC_API_KEY` | 在 console.anthropic.com 建立的 API key | 建議（沒有則只出數據、不出 AI 解讀） |
+   | `TELEGRAM_BOT_TOKEN` | 第 3 步的 Bot Token | 推播用 |
+   | `TELEGRAM_CHAT_ID` | 第 3 步的 Chat ID | 推播用 |
+   | `FINMIND_TOKEN` | finmindtrade.com 免費註冊的 token | 選用（提高台股月營收查詢額度） |
+5. **手動跑一次**：repo → Actions → Daily investment research → Run workflow。
+   完成後網頁在 `https://w1llywei.github.io/claude/`，Telegram 會收到摘要。
+
+## 日常使用
+
+- **改觀察清單**：編輯 `config/watchlist.yaml`（手機 GitHub App 也能改）。上櫃股票寫成 `"6488.TWO"`。
+- **加入重要事件**：在 `manual_events` 填上你已從官方來源確認的日期（例如 FOMC）。
+- **換模型或調整思考深度**：`settings.llm_model`、`settings.llm_effort`。
+- **持股風險／交易日誌**：把券商 App 的持股或成交紀錄截圖貼給 Claude，Claude 會轉成 `private/` 裡的檔案並執行
+  `python -m invest.portfolio private/portfolio.yaml` 或 `python -m invest.journal private/trades.csv`。`private/` 已被 git 忽略，不會上傳。
+- **自訂回測**：`python -m invest.backtest 2330 --market tw --setup pullback --start 2020-01-01`
+
+## 費用估計
+
+- GitHub Actions、GitHub Pages、Telegram：公開 repo 免費。
+- Claude API（Sonnet，effort=medium）：每個市場每天 3 次呼叫、週報 1 次。依輸入長度估計約每天 0.3–1 美元（兩市場合計），
+  實際以 Anthropic Console 的用量為準；每份報告頁首也會顯示呼叫次數。
+
+## 限制與注意事項
+
+- 資料來自 Yahoo Finance（非官方 API），偶爾會被限流或欄位缺漏；缺漏會在「資料查核」中列出，不會被補值。
+- Yahoo 的財報日期常為預估值，一律標示「待確認」；台股法說會日期請以公開資訊觀測站為準。
+- 回測以 ATR 倍數近似停損／目標，與情境的實際價位不完全相同；樣本少於 20 筆時統計意義有限。
+- 本系統產出的是研究清單，**不是投資建議或下單指示**。
+
+## 本機開發
+
+```bash
+pip install -r requirements.txt
+python -m pytest -q tests
+python -m invest.main --market tw --no-llm --no-notify --force   # 只算數據
+python -c "from invest.report import build_site; build_site()"    # 產生 site/
+```

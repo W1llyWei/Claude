@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>投資研究日報</h1>
+<p class="meta">台股每個交易日 08:00、美股 21:00（台灣時間）自動更新；週六產生基本面週報。</p>
+
+{% for mk, label in [('us', '🇺🇸 美股'), ('tw', '🇹🇼 台股')] %}
+<h2>{{ label }}</h2>
+{% set items = idx[mk] %}
+{% if items %}
+  {% set r = items[0].rep %}
+  <a class="card" style="display:block;text-decoration:none;color:inherit" href="{{ mk }}/{{ items[0].name }}.html">
+    <div class="row"><b class="grow">最新：{{ r.date }}{{ ' 週報' if r.weekly }}</b><span class="chip">資料日 {{ r.data_date }}</span></div>
+    {% if r.benchmark %}{% set b = r.benchmark %}
+    <div class="row" style="margin-top:6px">
+      <span>{{ b.symbol }}</span>
+      <span class="big">{{ b.tech.close|num }}</span>
+      <span class="{{ 'up' if (b.tech.change_pct or 0) >= 0 else 'down' }}">{{ b.tech.change_pct|pct(2, sign=True) }}</span>
+      <span class="chip">技術面 {{ b.scenarios.lean }}（{{ '%+d'|format(b.scenarios.score) }}）</span>
+    </div>{% endif %}
+    <ul class="tight">
+    {% for i in r.ideas %}
+      <li>{{ i.symbol }} {{ i.name }}｜{{ i.setup_name }}【{{ i.status }}】風報比 {{ i.rr }}</li>
+    {% else %}<li>今日沒有符合條件的情境</li>{% endfor %}
+    </ul>
+  </a>
+  <details><summary>歷史報告（{{ items|length }}）</summary>
+    <ul class="tight">{% for it in items %}<li><a href="{{ mk }}/{{ it.name }}.html">{{ it.date }}{{ ' 週報' if it.weekly }}</a>（{{ it.ideas }} 個情境）</li>{% endfor %}</ul>
+  </details>
+{% else %}
+  <div class="card meta">尚無報告。第一次排程執行後會出現在這裡。</div>
+{% endif %}
+{% endfor %}
+
+<h2>持股風險與交易日誌</h2>
+<div class="card meta">為了保護隱私，投資組合風險（#5）與交易日誌分析（#6）不放在公開網頁。
+需要時把持股或交易紀錄截圖貼到 Claude 對話中分析即可。</div>
+{% endblock %}

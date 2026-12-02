@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block title %}投資研究日報{% endblock %}</title>
+<link rel="stylesheet" href="{{ root }}style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="{{ root }}index.html">📊 投資研究日報</a>
+  <nav>
+    <a href="{{ root }}us/latest.html" class="{{ 'on' if nav == 'us' }}">美股</a>
+    <a href="{{ root }}tw/latest.html" class="{{ 'on' if nav == 'tw' }}">台股</a>
+  </nav>
+</div></header>
+<main class="wrap">
+{% block body %}{% endblock %}
+<p class="disclaimer">本網站內容由程式依公開資料自動計算，並由 AI 撰寫解讀，僅供研究與學習，不構成任何投資建議或下單指示。
+情境分析是條件式推演，不是價格預測；歷史回測不代表未來績效。所有數據請以官方來源為準。</p>
+</main>
+<script src="{{ root }}chart.js" defer></script>
+</body>
+</html>

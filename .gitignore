@@ -1,0 +1,11 @@
+# 個人持股與交易紀錄：絕不上傳（repo 是公開的）
+private/
+
+# 產生的網站（由 GitHub Actions 建置後部署）
+site/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.env

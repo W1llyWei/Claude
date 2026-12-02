@@ -1,0 +1,91 @@
+"""Telegram push (mobile summary)."""
+from __future__ import annotations
+
+import html
+import logging
+import os
+
+import requests
+
+log = logging.getLogger(__name__)
+LIMIT = 4000
+
+
+def send_telegram(text: str) -> bool:
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    chat = os.environ.get("TELEGRAM_CHAT_ID")
+    if not token or not chat:
+        log.info("Telegram not configured; skipping push")
+        return False
+    chunks, buf = [], ""
+    for line in text.split("\n"):
+        if len(buf) + len(line) + 1 > LIMIT:
+            chunks.append(buf)
+            buf = ""
+        buf += line + "\n"
+    if buf.strip():
+        chunks.append(buf)
+    ok = True
+    for c in chunks:
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                              json={"chat_id": chat, "text": c, "parse_mode": "HTML",
+                                    "disable_web_page_preview": True}, timeout=20)
+            if not r.ok:
+                log.warning("Telegram error %s: %s", r.status_code, r.text[:200])
+                ok = False
+        except requests.RequestException as e:
+            log.warning("Telegram request failed: %s", e)
+            ok = False
+    return ok
+
+
+def _f(v, nd=2):
+    return "—" if v is None else f"{v:,.{nd}f}"
+
+
+def summary_text(rep: dict, site_url: str) -> str:
+    e = html.escape
+    flag = "🇺🇸" if rep["market"] == "us" else "🇹🇼"
+    lines = [f"{flag} <b>{e(rep['market_name'])}{'週報' if rep['weekly'] else '每日研究'}</b> {rep['date']}",
+             f"資料日期：{rep.get('data_date') or '—'}"]
+    b = rep.get("benchmark")
+    if b:
+        t = b["tech"]
+        lines.append(f"大盤 {e(b['symbol'])} 收 {_f(t['close'])}（{_f(t['change_pct'])}%）"
+                     f"｜技術面分數 {b['scenarios']['score']:+d} → {b['scenarios']['lean']}")
+    lines.append("")
+    if rep["ideas"]:
+        lines.append(f"🎯 <b>{len(rep['ideas'])} 個研究情境</b>（非下單建議）")
+        for n, i in enumerate(rep["ideas"], 1):
+            bt = i["backtest"]["all"]
+            arrow = "📈" if i["direction"] == "long" else "📉"
+            lines.append(
+                f"{n}. {arrow} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】\n"
+                f"   進場 {_f(i['entry_zone'][0])}–{_f(i['entry_zone'][1])}｜目標 {_f(i['target_zone'][0])}–{_f(i['target_zone'][1])}"
+                f"｜停損 {_f(i['stop'])}｜風報比 {i['rr']}\n"
+                f"   回測 {bt.get('trades', 0)} 筆"
+                + (f"、勝率 {bt['win_rate']}%" if bt.get("trades") else "")
+                + ("（樣本不足）" if bt.get("trades", 0) < 20 else ""))
+    else:
+        lines.append("🎯 今日沒有符合條件的情境")
+    items = rep["calendar"]["items"][:6]
+    if items:
+        lines.append("")
+        lines.append("📅 <b>近期事件</b>")
+        for it in items:
+            lines.append(f"• {it['date']} {e(it['name'])} {e(it['event'])}（{it['status']}）")
+    ov = (rep.get("llm", {}).get("news") or {}).get("overview")
+    if ov:
+        lines.append("")
+        lines.append("📰 <b>新聞重點</b>")
+        lines.append(e(ov[:700]))
+    fc = rep.get("factcheck", {})
+    unv = sum(v.get("unverified_total", 0) for v in fc.get("llm", {}).values())
+    lines.append("")
+    lines.append(f"🔎 查核：有誤 {len(fc.get('errors', []))}｜待核實 {len(fc.get('pending', [])) + unv}")
+    if site_url:
+        page = f"{site_url.rstrip('/')}/{rep['market']}/{rep['date']}{'-weekly' if rep['weekly'] else ''}.html"
+        lines.append(f'🔗 <a href="{e(page)}">完整報告</a>')
+    lines.append("<i>研究用途，不構成投資建議。</i>")
+    return "\n".join(lines)
