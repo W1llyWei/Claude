@@ -14,7 +14,7 @@ import sys
 from zoneinfo import ZoneInfo
 
 from . import factcheck
-from .analysis import analyze_ticker, horizon, rank_ideas, verdict
+from .analysis import analyze_ticker, core_overview, horizon, rank_ideas, verdict
 from .config import ROOT, Ticker, load_config
 from .data import fetch_info, load_ticker
 from .events import build_calendar
@@ -91,6 +91,7 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
         "data_date": max((p["tech"]["date"] for p in per_ticker), default=None),
         "weekly": weekly, "benchmark": bench_view, "tickers": per_ticker, "ideas": ideas,
         "calendar": calendar, "gaps": gaps, "screen": screen,
+        "core": core_overview(per_ticker, ideas, market_key, min_rr),
         "news": {td.ticker.symbol: td.news for td in data},
         "llm": {}, "fundamentals": {}, "peers": [], "dcf": {},
         "settings": {"model": settings.get("llm_model"), "cost": settings.get("cost", {}).get(market_key)},
