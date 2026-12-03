@@ -151,20 +151,24 @@ def _score(idea: dict) -> float:
     return round(s, 2)
 
 
+LOSING_MIN_TRADES = 10
+
+
 def _losing_history(bt: dict) -> bool:
-    """Rule lost money on this ticker with a meaningful sample (>= 20 trades, PF < 1)."""
+    """Rule lost money on this ticker over >= LOSING_MIN_TRADES trades (PF < 1)."""
     a = bt.get("all", {})
     pf = a.get("profit_factor")
-    return a.get("trades", 0) >= 20 and pf is not None and pf != math.inf and pf < 1
+    return a.get("trades", 0) >= LOSING_MIN_TRADES and pf is not None and pf != math.inf and pf < 1
 
 
 def rank_ideas(per_ticker: list[dict], n: int, min_rr: float = 1.5) -> list[dict]:
-    """Ideas below `min_rr` are dropped: fewer, better ideas beat filling every slot."""
+    """Ideas below `min_rr` are dropped: fewer, better ideas beat filling every slot.
+    Core-list ideas rank ahead of floating-list (dynamic) ones; the floating list fills what is left."""
     pool = [i for t in per_ticker for i in t["ideas"]
             if i["rr"] >= min_rr and not _losing_history(i["backtest"])]
     for i in pool:
         i["rank_score"] = _score(i)
-    pool.sort(key=lambda i: -i["rank_score"])
+    pool.sort(key=lambda i: (bool(i.get("dynamic")), -i["rank_score"]))  # core list first
     chosen, used = [], set()
     for i in pool:                      # first pass: one idea per ticker
         if i["symbol"] not in used:
@@ -274,3 +278,53 @@ def horizon(idea: dict, min_pf: float = 1.2, min_trades: int = MID_MIN_TRADES) -
         return {"term": "中長期", "hold": "約 3～6 個月", "checks": out,
                 "exit": f"週收盤跌破 40 週均線（目前 {m:,.2f}）出場；初始停損 {idea['stop']:,.2f}；最長約 6 個月"}
     return dict(short, checks=out)
+
+
+def _ma(tech: dict, n: int):
+    ma = tech.get("ma") or {}
+    return ma.get(n, ma.get(str(n)))
+
+
+def core_overview(per_ticker: list[dict], ideas: list[dict], market: str, min_rr: float) -> list[dict]:
+    """One line per core-list ticker: where price sits vs MA20 / quarter MA, and what to wait for.
+    Explains why a ticker has no idea today (no setup, filtered by R:R, or losing history)."""
+    mid = 60 if market == "tw" else 50
+    mid_name = "季線" if market == "tw" else "MA50"
+    shown = {i["symbol"]: n for n, i in enumerate(ideas, 1)}
+    rows = []
+    for p in per_ticker:
+        if p.get("dynamic"):
+            continue
+        t = p["tech"]
+        c, m20, mm = t.get("close"), _ma(t, 20), _ma(t, mid)
+        sc = p["scenarios"]
+        if None in (c, m20, mm):
+            pos, wait = "資料不足", "均線無法計算"
+        elif c >= mm and c >= m20:
+            pos = f"{mid_name}上多頭"
+            wait = f"拉回 MA20 {m20:,.2f}／{mid_name} {mm:,.2f} 附近，或突破壓力 {sc['r1']:,.2f}"
+        elif c >= mm:
+            pos = f"{mid_name}上拉回"
+            wait = f"守住{mid_name} {mm:,.2f} 有機會出現回測型態；跌破則轉弱"
+        elif c >= m20:
+            pos = f"{mid_name}下反彈"
+            wait = f"站回{mid_name} {mm:,.2f} 才會出現偏多型態；跌回 MA20 {m20:,.2f} 以下代表反彈失敗"
+        else:
+            pos = "均線下弱勢"
+            wait = f"止跌訊號：站回 MA20 {m20:,.2f}，或拉回支撐 {sc['s1']:,.2f} 出現超賣反彈"
+        if p["symbol"] in shown:
+            note = f"見情境 #{shown[p['symbol']]}"
+        elif p["ideas"]:
+            i = max(p["ideas"], key=lambda x: x["rr"])
+            a = i["backtest"]["all"]
+            if _losing_history(i["backtest"]):
+                note = f"有「{i['setup_name']}」但歷史回測賠錢（{a.get('trades')} 筆、獲利因子 {a.get('profit_factor')}），已排除"
+            elif i["rr"] < min_rr:
+                note = f"有「{i['setup_name']}」但風報比 {i['rr']} < {min_rr}，已排除"
+            else:
+                note = f"有「{i['setup_name']}」但名額已滿"
+        else:
+            note = "今日無型態"
+        rows.append({"symbol": p["symbol"], "name": p["name"], "close": c, "change_pct": t.get("change_pct"),
+                     "position": pos, "wait": wait, "note": note, "lean": sc["lean"], "score": sc["score"]})
+    return rows

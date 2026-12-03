@@ -279,3 +279,29 @@ def test_horizon_rules():
     assert horizon(dict(base, long_term=dict(base["long_term"], etf=True, rev_growth=None)))["term"] == "中長期"
     assert horizon(dict(base, mid_backtest={"all": {"trades": 4}}))["term"] == "短期"
     assert horizon(dict(base, direction="short"))["term"] == "短期"
+
+
+def test_losing_threshold_and_core_first():
+    from invest.analysis import rank_ideas
+    mk = lambda sym, trades, pf, dyn=False, rr=2.0: {  # noqa: E731
+        "symbol": sym, "rr": rr, "status": "已觸發", "direction": "long", "regime_score": 2, "dynamic": dyn,
+        "backtest": {"all": {"trades": trades, "profit_factor": pf}, "out_of_sample": {"trades": 0}}}
+    chosen = rank_ideas([{"ideas": [mk("LOSE10", 12, 0.4), mk("FLOAT", 30, 2.0, True, 3.5), mk("CORE", 25, 1.1)]}], 5)
+    assert [i["symbol"] for i in chosen] == ["CORE", "FLOAT"]
+
+
+def test_core_overview_explains_missing_ideas():
+    from invest.analysis import core_overview
+    bt_lose = {"all": {"trades": 35, "profit_factor": 0.57}, "out_of_sample": {"trades": 0}}
+    pts = [
+        {"symbol": "2330", "name": "台積電", "tech": {"close": 2310, "change_pct": 1.3, "ma": {20: 2212, 60: 2366}},
+         "scenarios": {"r1": 2400, "s1": 2200, "lean": "盤整", "score": 2}, "ideas": []},
+        {"symbol": "2891", "name": "中信金", "tech": {"close": 66.5, "change_pct": -1.8, "ma": {20: 71.8, 60: 71.1}},
+         "scenarios": {"r1": 70, "s1": 64, "lean": "盤整", "score": 0},
+         "ideas": [{"setup_name": "盤整區間高出（偏空）", "rr": 2.37, "backtest": bt_lose}]},
+        {"symbol": "X", "name": "浮動", "dynamic": True, "tech": {}, "scenarios": {}, "ideas": []},
+    ]
+    rows = core_overview(pts, [], "tw", 1.5)
+    assert [r["symbol"] for r in rows] == ["2330", "2891"]
+    assert rows[0]["position"] == "季線下反彈" and "2,366" in rows[0]["wait"]
+    assert "賠錢" in rows[1]["note"] and rows[1]["position"] == "均線下弱勢"

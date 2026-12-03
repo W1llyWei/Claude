@@ -46,6 +46,15 @@
   {% endif %}
 </details>
 {% endif %}
+{% if r.core %}
+<details class="card" open><summary><b>📋 核心清單一覽</b>（沒出現情境的原因與要等的價位）</summary>
+  <div class="scroll"><table>
+    <tr><th>股票</th><th>收盤</th><th>位置</th><th>今日</th><th>等什麼</th></tr>
+    {% for c in r.core %}<tr><td>{{ c.symbol }} {{ c.name }}</td><td>{{ c.close|num }}<br><span class="meta">{{ c.change_pct|pct(2) }}</span></td>
+      <td>{{ c.position }}</td><td>{{ c.note }}</td><td>{{ c.wait }}</td></tr>{% endfor %}
+  </table></div>
+</details>
+{% endif %}
 {% for i in r.ideas %}
 <div class="card">
   <div class="row">

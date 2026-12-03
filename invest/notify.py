@@ -80,6 +80,14 @@ def summary_text(rep: dict, site_url: str) -> str:
                 + ("（樣本不足）" if bt.get("trades", 0) < 20 else ""))
     else:
         lines.append("🎯 今日沒有符合條件的情境")
+    core = rep.get("core") or []
+    if core:
+        lines.append("")
+        lines.append("📋 <b>核心清單一覽</b>")
+        for c in core:
+            chg = f"（{c['change_pct']:+.2f}%）" if isinstance(c.get("change_pct"), (int, float)) else ""
+            lines.append(f"• <b>{e(c['symbol'])} {e(c['name'])}</b> {_f(c['close'])}{chg}｜{e(c['position'])}\n"
+                         f"   {e(c['note'])}｜等：{e(c['wait'])}")
     sc = rep.get("screen") or {}
     if sc.get("enabled"):
         lines.append("")
