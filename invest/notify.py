@@ -67,6 +67,9 @@ def summary_text(rep: dict, site_url: str) -> str:
             head = f"{n}. {arrow}{tag} <b>{e(i['symbol'])} {e(i['name'])}</b>｜{e(i['setup_name'])}【{i['status']}】"
             if v:
                 head += f"\n   {icon} <b>{e(v['label'])}</b>：{e('；'.join(v['reasons'][:3]))}"
+            hz = i.get("horizon")
+            if hz:
+                head += f"\n   ⏱ <b>{e(hz['term'])}（{e(hz['hold'])}）</b>：{e(hz['exit'])}"
             risk = f"（距離 {v['risk_pct']}%）" if v else ""
             lines.append(
                 head + "\n"

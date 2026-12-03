@@ -87,6 +87,60 @@ def simulate(df: pd.DataFrame, signal: pd.Series, rule: Rule, cost_pct: float) -
     return pd.DataFrame(trades)
 
 
+def weekly_ma_daily(df: pd.DataFrame, n: int = 40) -> tuple[pd.Series, pd.Series]:
+    """Weekly SMA(n) of completed weekly closes, mapped onto daily bars, plus a flag
+    marking each week's last daily bar (the only bar where a weekly close is known)."""
+    from .indicators import to_weekly
+    w = to_weekly(df)
+    wma = w["Close"].rolling(n).mean()
+    week = df.index.to_period("W-FRI")
+    wk_end = pd.Series(week != np.roll(week, -1), index=df.index)
+    wk_end.iloc[-1] = False  # current week may be unfinished
+    daily = pd.Series(wma.to_numpy(), index=w.index.to_period("W-FRI")).reindex(week).to_numpy()
+    return pd.Series(daily, index=df.index), wk_end
+
+
+def simulate_trend(df: pd.DataFrame, signal: pd.Series, stop_atr: float, max_hold: int,
+                   cost_pct: float, wma_n: int = 40) -> pd.DataFrame:
+    """Mid/long-term long holding: entry next open, initial ATR stop, exit at the next open
+    after a WEEKLY close below the weekly MA(wma_n), or at the close after max_hold bars."""
+    o, l, c = (df[k].to_numpy(float) for k in ("Open", "Low", "Close"))
+    a = atr(df).to_numpy(float)
+    wma, wk_end = weekly_ma_daily(df, wma_n)
+    wma, wk_end = wma.to_numpy(float), wk_end.to_numpy(bool)
+    sig = signal.reindex(df.index).fillna(False).to_numpy(bool)
+    n, i, trades = len(df), 0, []
+    while i < n - 1:
+        if not sig[i] or np.isnan(a[i]):
+            i += 1
+            continue
+        e = i + 1
+        entry = o[e]
+        stop = entry - stop_atr * a[i]
+        exit_px = exit_idx = reason = None
+        last_bar = min(e + max_hold, n) - 1
+        for j in range(e, last_bar + 1):
+            if o[j] <= stop:
+                exit_px, reason = o[j], "停損(跳空)"
+            elif l[j] <= stop:
+                exit_px, reason = stop, "停損"
+            elif wk_end[j] and not np.isnan(wma[j]) and c[j] < wma[j] and j + 1 < n:
+                exit_idx, exit_px, reason = j + 1, o[j + 1], "週線跌破均線"
+                break
+            if exit_px is not None:
+                exit_idx = j
+                break
+        if exit_px is None:
+            if last_bar == n - 1 and e + max_hold > n:
+                break
+            exit_idx, exit_px, reason = last_bar, c[last_bar], "時間出場"
+        ret = (exit_px / entry - 1) * 100 - cost_pct
+        trades.append({"entry_date": df.index[e], "entry": entry, "exit_date": df.index[exit_idx],
+                       "exit": exit_px, "ret_pct": ret, "bars": exit_idx - e + 1, "reason": reason})
+        i = exit_idx + 1
+    return pd.DataFrame(trades)
+
+
 def metrics(trades: pd.DataFrame) -> dict:
     if trades.empty:
         return {"trades": 0}
@@ -107,27 +161,31 @@ def metrics(trades: pd.DataFrame) -> dict:
 
 
 def run(df: pd.DataFrame, signal: pd.Series, rule: Rule, cost_pct: float) -> dict:
-    trades = simulate(df, signal, rule, cost_pct)
+    return summarize(df, simulate(df, signal, rule, cost_pct), rule.__dict__, cost_pct)
+
+
+def summarize(df: pd.DataFrame, trades: pd.DataFrame, rule: dict, cost_pct: float,
+              min_trades: int = MIN_TRADES) -> dict:
     split = df.index[int(len(df) * (1 - OOS_FRACTION))]
     out = {
         "period": f"{df.index[0].date()} ~ {df.index[-1].date()}",
         "oos_start": split.date().isoformat(),
         "cost_rt_pct": round(cost_pct, 3),
-        "rule": rule.__dict__,
+        "rule": rule,
         "all": metrics(trades),
         "in_sample": metrics(trades[trades["entry_date"] < split]) if not trades.empty else {"trades": 0},
         "out_of_sample": metrics(trades[trades["entry_date"] >= split]) if not trades.empty else {"trades": 0},
         "buy_hold_pct": round(float((df["Close"].iloc[-1] / df["Open"].iloc[1] - 1) * 100), 1) if len(df) > 1 else None,
     }
-    out["warnings"] = diagnose(out)
+    out["warnings"] = diagnose(out, min_trades)
     return out
 
 
-def diagnose(res: dict) -> list[str]:
+def diagnose(res: dict, min_trades: int = MIN_TRADES) -> list[str]:
     w = []
     n = res["all"].get("trades", 0)
-    if n < MIN_TRADES:
-        w.append(f"交易次數僅 {n} 筆（< {MIN_TRADES}），統計上樣本不足，勝率與獲利因子參考價值低")
+    if n < min_trades:
+        w.append(f"交易次數僅 {n} 筆（< {min_trades}），統計上樣本不足，勝率與獲利因子參考價值低")
     ins, oos = res["in_sample"], res["out_of_sample"]
     pf_i, pf_o = ins.get("profit_factor"), oos.get("profit_factor")
     if pf_i and pf_o is not None and pf_i not in (math.inf,) and pf_i > 1.3 and pf_o < 1:

@@ -14,7 +14,7 @@ import sys
 from zoneinfo import ZoneInfo
 
 from . import factcheck
-from .analysis import analyze_ticker, rank_ideas, verdict
+from .analysis import analyze_ticker, horizon, rank_ideas, verdict
 from .config import ROOT, Ticker, load_config
 from .data import fetch_info, load_ticker
 from .events import build_calendar
@@ -72,6 +72,7 @@ def run_market(market_key: str, weekly: bool, use_llm: bool, skip_if_data_date: 
         i["check_error"] = bool(factcheck.check_ideas([i])[1])
         vcfg = settings.get("verdict", {})
         i["verdict"] = verdict(i, float(vcfg.get("min_rr", 2.0)), float(vcfg.get("min_pf", 1.2)))
+        i["horizon"] = horizon(i, float(vcfg.get("min_pf", 1.2)))
 
     calendar = build_calendar({td.ticker.symbol: td.calendar for td in data},
                               {td.ticker.symbol: td.ticker.name for td in data}, market_key, cfg.manual_events, today,
@@ -228,6 +229,7 @@ def _slim_idea(i: dict, per_ticker: list[dict]) -> dict:
             "entry_zone": i["entry_zone"], "target_zone": i["target_zone"], "stop": i["stop"],
             "invalidation": i["invalidation"], "rr": i["rr"], "close": i["close"],
             "verdict": {k: i["verdict"][k] for k in ("label", "reasons")},
+            "horizon": {k: i["horizon"][k] for k in ("term", "hold", "exit")},
             "tech_reasons": i["tech_reasons"], "fundamental_notes": i["fundamental_notes"],
             "technicals": _slim_ticker(t)["tech"], "scenarios": t["scenarios"],
             "backtest": {"period": bt["period"], "all": bt["all"], "in_sample": bt["in_sample"],

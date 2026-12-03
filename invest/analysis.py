@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import math
 
-from .backtest import round_trip_cost_pct, run
-from .indicators import Technicals, compute, regime_score
+from .backtest import round_trip_cost_pct, run, simulate_trend, summarize
+from .indicators import Technicals, compute, regime_score, to_weekly
+
+MID_HOLD = 126          # 中長期最長持有：約 6 個月（交易日）
+MID_MIN_TRADES = 10    # 中長期持有久、5 年內交易次數天生較少
 from .setups import SETUPS
 
 
@@ -59,13 +62,21 @@ def analyze_ticker(td, market: str, bench_df, cost_cfg: dict) -> dict:
         "scenarios": scenarios(t, market), "ideas": [], "chart": chart_series(td.prices, market),
     }
     cost = round_trip_cost_pct(market, cost_cfg)
+    lt = long_term_context(td)
     for key, s in SETUPS.items():
         if len(td.prices) < 260:
             break
         idea = s.live(td.prices, t, market)
         if not idea:
             continue
-        bt = run(td.prices, s.signal(td.prices, market), s.rule, cost)
+        sig = s.signal(td.prices, market)
+        bt = run(td.prices, sig, s.rule, cost)
+        if idea["direction"] == "long":
+            tr = simulate_trend(td.prices, sig, s.rule.stop_atr, MID_HOLD, cost)
+            idea["mid_backtest"] = summarize(
+                td.prices, tr, {"stop_atr": s.rule.stop_atr, "exit": "週收盤跌破 40 週均線，下一日開盤出場",
+                                "max_hold": MID_HOLD}, cost, MID_MIN_TRADES)
+        idea["long_term"] = lt
         idea.update({"setup": key, "setup_name": s.name, "symbol": td.ticker.symbol,
                      "name": td.ticker.name, "sector": td.ticker.sector, "close": t.close,
                      "date": t.date, "backtest": bt, "lean": out["scenarios"]["lean"],
@@ -73,6 +84,19 @@ def analyze_ticker(td, market: str, bench_df, cost_cfg: dict) -> dict:
         idea["fundamental_notes"] = fundamental_snapshot(td.info, td.ticker.sector)
         out["ideas"].append(idea)
     return out
+
+
+def long_term_context(td) -> dict:
+    """Weekly trend (40-week MA and its direction) and a basic growth check for the horizon call."""
+    w = to_weekly(td.prices)
+    m = w["Close"].rolling(40).mean()
+    val = lambda x: None if x != x else round(float(x), 2)  # noqa: E731 - NaN check
+    rg = (td.info or {}).get("revenueGrowth")
+    return {"weekly_close": val(w["Close"].iloc[-1]) if len(w) else None,
+            "wma40": val(m.iloc[-1]) if len(m) else None,
+            "wma40_4w_ago": val(m.iloc[-5]) if len(m) >= 5 else None,
+            "etf": td.ticker.sector.startswith("指數"),
+            "rev_growth": round(rg * 100, 1) if isinstance(rg, (int, float)) else None}
 
 
 def chart_series(df, market: str, n: int = 120) -> list[list]:
@@ -206,3 +230,47 @@ def verdict(idea: dict, min_rr: float = 2.0, min_pf: float = 1.2) -> dict:
         reasons = failed + ([] if triggered else ["尚未觸發"])
     return {"label": label, "level": level, "reasons": reasons, "risk_pct": round(risk_pct, 1),
             "checks": [{"ok": ok, "text": t} for ok, t in checks]}
+
+
+def _hold_text(bars: int) -> str:
+    if bars <= 10:
+        return "約 2 週"
+    if bars <= 20:
+        return "約 1 個月"
+    return f"約 {bars / 20:g} 個月"
+
+
+def horizon(idea: dict, min_pf: float = 1.2, min_trades: int = MID_MIN_TRADES) -> dict:
+    """短期 vs 中長期. 中長期 (3–6 months, exit on a weekly close below the 40-week MA) needs:
+    weekly close above a rising 40-week MA, revenue not shrinking (skipped for ETFs), and the
+    mid-term backtest of this setup with >= min_trades and PF >= min_pf. Shorts are always 短期."""
+    bars = idea["backtest"]["rule"]["max_hold"]
+    short = {"term": "短期", "hold": _hold_text(bars),
+             "exit": f"到目標、停損 {idea['stop']:,.2f}，或 {bars} 個交易日到期出場"}
+    if idea["direction"] != "long":
+        return dict(short, checks=[{"ok": False, "text": "偏空情境只做短期"}])
+    lt, mb = idea.get("long_term") or {}, idea.get("mid_backtest") or {}
+    checks = []
+    wc, m, m4 = lt.get("weekly_close"), lt.get("wma40"), lt.get("wma40_4w_ago")
+    if None in (wc, m, m4):
+        checks.append((False, "週線資料不足，無法計算 40 週均線"))
+    else:
+        checks.append((wc > m, f"週收盤 {wc:,.2f} {'站上' if wc > m else '低於'} 40 週均線 {m:,.2f}"))
+        checks.append((m > m4, f"40 週均線{'上升' if m > m4 else '走平或下降'}（4 週前 {m4:,.2f}）"))
+    if not lt.get("etf"):
+        rg = lt.get("rev_growth")
+        checks.append((rg is not None and rg >= 0,
+                       "最近一季營收年增：無資料，無法確認" if rg is None else f"最近一季營收年增 {rg:+.1f}%"))
+    a = mb.get("all", {})
+    n, pf = a.get("trades", 0), a.get("profit_factor")
+    if n < min_trades:
+        checks.append((False, f"中長期回測僅 {n} 筆（< {min_trades}），樣本不足"))
+    else:
+        good = pf is None or pf == math.inf or pf >= min_pf
+        checks.append((good, f"中長期回測 {n} 筆、獲利因子 {'∞' if pf == math.inf else pf}"
+                             + ("" if good else f" < {min_pf}") + f"、平均持有 {a.get('avg_bars')} 日"))
+    out = [{"ok": ok, "text": t} for ok, t in checks]
+    if all(ok for ok, _ in checks):
+        return {"term": "中長期", "hold": "約 3～6 個月", "checks": out,
+                "exit": f"週收盤跌破 40 週均線（目前 {m:,.2f}）出場；初始停損 {idea['stop']:,.2f}；最長約 6 個月"}
+    return dict(short, checks=out)
